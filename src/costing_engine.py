@@ -11,8 +11,10 @@ Combines:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import joblib
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -32,7 +34,8 @@ from data.synthetic_garments import (
 from src.schemas import CostBreakdown, CostEstimateOutput, GarmentSpecInput
 from src.visual_features import extract_visual_features, retrieve_top_k_analogs
 
-MODEL_VERSION = "costing-gbdt-v1.0-synthetic-hts"
+MODEL_VERSION = "costing-cv-stacking-cqr-v2.0-public-hts"
+COSTING_BUNDLE_PATH = Path(__file__).resolve().parent.parent / "models" / "costing_bundle.joblib"
 
 # Public USITC Harmonized Tariff Schedule (HTS Chapters 61 & 62) illustrative base MFN rates
 USITC_HTS_RATES: Dict[str, Tuple[str, float]] = {
@@ -133,15 +136,30 @@ class GarmentCostingEngine:
     """Disaggregated ML + Quantile + USITC Tariff Early-Stage Costing Engine."""
 
     def __init__(self, training_df: Optional[pd.DataFrame] = None, seed: int = 42) -> None:
-        self.catalog_df = (
-            training_df.copy()
-            if training_df is not None
-            else generate_synthetic_training_catalog(n_samples=1000, seed=seed)
-        )
         self.seed = seed
         self._models: Dict[str, Pipeline] = {}
         self._cqr_margin: float = 0.0
-        self._fit()
+        self._target_winners: Dict[str, Dict] = {}
+        self._fob_leaderboard: List[Dict] = []
+        self._fit_diagnostics: Dict[str, float] = {}
+        self._cached_feature_importance: List[Dict[str, float | str]] = []
+
+        if training_df is None and seed == 42 and COSTING_BUNDLE_PATH.exists():
+            bundle = joblib.load(COSTING_BUNDLE_PATH)
+            self.catalog_df = bundle["catalog_df"]
+            self._models = bundle["models"]
+            self._cqr_margin = float(bundle["cqr_margin"])
+            self._target_winners = dict(bundle.get("target_winners", {}))
+            self._fob_leaderboard = list(bundle.get("fob_leaderboard", []))
+            self._fit_diagnostics = dict(bundle.get("fit_diagnostics", {}))
+            self._cached_feature_importance = list(bundle.get("feature_importance", []))
+        else:
+            self.catalog_df = (
+                training_df.copy()
+                if training_df is not None
+                else generate_synthetic_training_catalog(n_samples=1000, seed=seed)
+            )
+            self._fit()
 
     def _make_pipeline(self, loss: str = "squared_error", alpha: float = 0.5) -> Pipeline:
         pre = ColumnTransformer(
@@ -198,8 +216,21 @@ class GarmentCostingEngine:
         self._models["fob_p10"] = q10_pipe
         self._models["fob_p90"] = q90_pipe
 
+    def get_model_leaderboard(self) -> List[Dict]:
+        """Return the 5-fold CV tournament leaderboard (Ridge, RF, HistGBDT, GBDT, MLP, Stacking)."""
+        return list(self._fob_leaderboard)
+
+    def get_fit_diagnostics(self) -> Dict:
+        """Return Train vs. Validation FOB fit metrics and per-target CV winners."""
+        return {
+            **self._fit_diagnostics,
+            "target_winners": self._target_winners,
+        }
+
     def get_feature_importance(self) -> List[Dict[str, float | str]]:
-        """Return plain-English averaged feature importance across Material, Labor & Trim ML models."""
+        """Return plain-English averaged feature importance (permutation importance for ensembles)."""
+        if self._cached_feature_importance:
+            return list(self._cached_feature_importance)
         readable = {
             "garment_category": "Garment Type (Tee, Hoodie, Coat, etc.)",
             "fabric_type": "Fabric Material",

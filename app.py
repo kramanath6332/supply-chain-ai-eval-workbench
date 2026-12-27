@@ -201,26 +201,45 @@ with tab1:
                     st.write(f"- {a}")
                 st.json(p["visual_features"])
 
-    with st.expander("Under the Hood: Live Trained Machine Learning Models & Real Factory Benchmark", expanded=False):
+    with st.expander("Under the Hood: Live Trained ML Models, CV Leaderboard & Overfitting Check", expanded=False):
         ml_c1, ml_c2 = st.columns(2, gap="large")
         with ml_c1:
-            st.markdown("**1. Costing ML Models (5 Live Trained `scikit-learn` Models)**")
+            fit_m1 = orch.costing_engine.get_fit_diagnostics()
+            st.markdown("**1. Costing Model Selection (6-Model CV Tournament + Stacking Ensemble)**")
             st.caption(
-                "What the trained Gradient Boosting models learned drives garment cost most strongly "
-                "(averaged across Fabric, Sewing Labor, and Trim models):"
+                f"Selected automatically by 5-fold cross-validation (`Ridge`, `RandomForest`, `HistGBDT`, `Regularized GBDT`, `MLP Neural Net`, `Stacking Ensemble`). "
+                f"Overfitting check: Train FOB MAE `${fit_m1.get('train_fob_mae_usd', 0):.2f}` vs. Unseen Validation `${fit_m1.get('val_fob_mae_usd', 0):.2f}` (`R² = {fit_m1.get('val_fob_r2', 0):.3f}`)."
             )
+            lb_m1 = orch.costing_engine.get_model_leaderboard()
+            if lb_m1:
+                st.dataframe(pd.DataFrame(lb_m1), use_container_width=True, hide_index=True)
             cost_fi_df = pd.DataFrame(orch.costing_engine.get_feature_importance()).set_index("Cost Driver")
             st.bar_chart(cost_fi_df)
         with ml_c2:
-            st.markdown("**2. 100% Real-Data Factory ML Benchmark (UCI #597 — 1,197 Runs)**")
+            st.markdown(f"**2. 100% Real-Data Factory ML (UCI #597 — Winner: `{real_uci_ml.winning_model_name}`)**")
             st.caption(
-                "Trained strictly on real historical garment factory floor data (zero synthetic targets; "
-                f"trained on {real_uci_ml.train_records} earlier runs, tested on {real_uci_ml.test_records} later runs):"
+                f"Trained strictly on real historical garment factory floor data (zero synthetic targets; "
+                f"{real_uci_ml.train_records} earlier runs → 5-fold TimeSeriesSplit CV → {real_uci_ml.test_records} unseen future runs). "
+                f"Train MAE `{real_uci_ml.train_mae:.4f}` | CV MAE `{real_uci_ml.cv_mae:.4f}` | Future Holdout MAE `{real_uci_ml.ml_mae:.4f}`."
             )
             u1, u2, u3 = st.columns(3)
-            u1.metric("Prediction Error (MAE)", f"{real_uci_ml.ml_mae:.4f}", f"-{real_uci_ml.error_reduction_vs_mean_pct}% vs avg", delta_color="inverse")
+            u1.metric("Future Holdout MAE", f"{real_uci_ml.ml_mae:.4f}", f"-{real_uci_ml.error_reduction_vs_mean_pct}% vs avg", delta_color="inverse")
             u2.metric("Beats Factory Target", f"-{real_uci_ml.error_reduction_vs_target_pct}%", f"Target MAE {real_uci_ml.target_baseline_mae:.4f}")
             u3.metric("Explained Variance (R²)", f"{real_uci_ml.ml_r2:.3f}")
+            if real_uci_ml.leaderboard:
+                uci_lb_df = pd.DataFrame(
+                    [
+                        {
+                            "Model": r["model"],
+                            "CV MAE": r["cv_mae"],
+                            "Train MAE": r["train_mae"],
+                            "Holdout MAE": r["holdout_mae"],
+                            "Holdout R²": r["holdout_r2"],
+                        }
+                        for r in real_uci_ml.leaderboard
+                    ]
+                )
+                st.dataframe(uci_lb_df, use_container_width=True, hide_index=True)
             uci_fi_df = pd.DataFrame(real_uci_ml.feature_importance[:6]).set_index("Feature")
             st.bar_chart(uci_fi_df)
 
@@ -356,11 +375,16 @@ with tab2:
         st.markdown("**Recommended Units to Ship by Store & Size (Optimized AI vs. Old Static Rule)**")
         st.dataframe(alloc_df, use_container_width=True, hide_index=True)
 
-        with st.expander("Under the Hood: What Drives the Trained Demand Forecast Model?", expanded=False):
+        with st.expander("Under the Hood: Demand Forecast Model Leaderboard, Overfitting Check & Top Drivers", expanded=False):
+            fit_m2 = orch.allocation_engine.get_fit_diagnostics(net_choice)
             st.caption(
-                "Trained strictly on past weeks (Weeks 1–48) after correcting for historical stockout weeks, "
-                "and tested on unseen future weeks (Weeks 49–56). Chart shows what the ML model weighs most:"
+                f"Winner selected by 4-fold TimeSeriesSplit CV on Weeks 1–48: **`{fit_m2.get('winner', 'GBDT')}`** | "
+                f"Overfitting check: Train WAPE `{fit_m2.get('train_wape_pct', 0):.2f}%` vs. Unseen Future Holdout (Weeks 49–56) "
+                f"`{fit_m2.get('holdout_wape_pct', 0):.2f}%` (gap `{fit_m2.get('generalization_gap_pp', 0):+.2f} pp`)."
             )
+            lb_m2 = orch.allocation_engine.get_model_leaderboard(net_choice)
+            if lb_m2:
+                st.dataframe(pd.DataFrame(lb_m2), use_container_width=True, hide_index=True)
             alloc_fi_df = pd.DataFrame(
                 orch.allocation_engine.get_feature_importance(net_choice)
             ).set_index("Demand Driver")

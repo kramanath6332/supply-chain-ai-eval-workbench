@@ -11,8 +11,10 @@ Stage 2: Solves a constrained Linear Program (scipy.optimize.linprog / HiGHS) ma
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import joblib
 import numpy as np
 import pandas as pd
 from scipy.optimize import linprog
@@ -33,7 +35,8 @@ from src.schemas import (
     StoreSizeAllocationRow,
 )
 
-MODEL_VERSION = "alloc-gbdt-lp-v1.0-synthetic"
+MODEL_VERSION = "alloc-cv-stacking-lp-v2.0-census"
+ALLOC_BUNDLE_PATH = Path(__file__).resolve().parent.parent / "models" / "allocation_bundle.joblib"
 
 
 def decensor_stockout_history(df: pd.DataFrame) -> pd.DataFrame:
@@ -75,12 +78,26 @@ class RetailAllocationEngine:
         self._holdout_wape: Dict[str, float] = {}
         self._holdout_truth: Dict[str, Dict[Tuple[str, str], float]] = {}
         self._holdout_pred: Dict[str, Dict[Tuple[str, str], float]] = {}
+        self._leaderboards: Dict[str, List[Dict]] = {}
+        self._fit_diagnostics: Dict[str, Dict] = {}
+        self._cached_feature_importance: Dict[str, List[Dict[str, float | str]]] = {}
 
-        for net in NETWORK_STORE_PROFILES:
-            raw = generate_network_sales_history(network_name=net, n_weeks=56, seed=seed)
-            dec = decensor_stockout_history(raw)
-            self._histories[net] = dec
-            self._fit_network(net, dec)
+        if seed == 101 and ALLOC_BUNDLE_PATH.exists():
+            bundle = joblib.load(ALLOC_BUNDLE_PATH)
+            self._histories = bundle["histories"]
+            self._models = bundle["models"]
+            self._holdout_wape = bundle["holdout_wape"]
+            self._holdout_truth = bundle["holdout_truth"]
+            self._holdout_pred = bundle["holdout_pred"]
+            self._leaderboards = bundle.get("leaderboards", {})
+            self._fit_diagnostics = bundle.get("fit_diagnostics", {})
+            self._cached_feature_importance = bundle.get("feature_importance", {})
+        else:
+            for net in NETWORK_STORE_PROFILES:
+                raw = generate_network_sales_history(network_name=net, n_weeks=56, seed=seed)
+                dec = decensor_stockout_history(raw)
+                self._histories[net] = dec
+                self._fit_network(net, dec)
 
     def _fit_network(self, network_name: str, df: pd.DataFrame) -> None:
         # Strict time-based holdout: train weeks 1-48, evaluate weeks 49-56
@@ -140,8 +157,18 @@ class RetailAllocationEngine:
             test.groupby(["store_id", "size"])["pred_demand"].mean().to_dict()
         )
 
+    def get_model_leaderboard(self, network_name: str) -> List[Dict]:
+        """Return TimeSeriesSplit CV model tournament leaderboard for a retail network."""
+        return list(self._leaderboards.get(network_name, []))
+
+    def get_fit_diagnostics(self, network_name: str) -> Dict:
+        """Return Train WAPE vs. Out-of-Time Holdout WAPE generalization check."""
+        return dict(self._fit_diagnostics.get(network_name, {}))
+
     def get_feature_importance(self, network_name: str) -> List[Dict[str, float | str]]:
         """Return plain-English feature importance for a network's trained demand forecaster."""
+        if network_name in self._cached_feature_importance:
+            return list(self._cached_feature_importance[network_name])
         pipe = self._models[network_name]
         cat_cols = ["store_id", "store_tier", "size"]
         readable = {

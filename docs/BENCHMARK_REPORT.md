@@ -1,6 +1,6 @@
 # Reproducible Benchmark Evaluation Report
 
-**Generated (UTC):** `2026-12-27T20:40:35.274746+00:00`  
+**Generated (UTC):** `2026-12-27T20:58:13.144603+00:00`  
 **Data Provenance:** Hybrid **verified public U.S. government & academic datasets** (U.S. Census MRTS NAICS 448, BLS PPI/Import Price Indices & OEWS SOC 51-6031, UCI #597 Garment Factory Productivity, USITC HTS Chapters 61 & 62) paired with transparent synthetic augmentation **only** where no public dataset exists (factory-level trim BOM quotes & store-size stockout logs). Contains zero proprietary employer data.  
 **Alignment:** White House *America's AI Action Plan* (July 2025 — AI Evaluations Ecosystem) and NIST AI 100-1 & AI 600-1.
 
@@ -17,7 +17,7 @@
 
 ### Direct 100% Real-Data ML Verification (UCI #597 Raw Factory Records — Zero Synthetic Targets)
 - Trained `GradientBoostingRegressor` chronologically on `957` real factory production runs and evaluated on `240` future runs:
-  - **Holdout MAE:** **`0.0857`** vs. historical average **`0.1172`** (**`-26.9%`** error reduction) and beats the factory's posted target (**`0.0888`**, **`-3.5%`** error) with **`R² = 0.396`**.
+  - **Holdout MAE:** **`0.0868`** vs. historical average **`0.1172`** (**`-25.9%`** error reduction) and beats the factory's posted target (**`0.0888`**, **`-2.3%`** error) with **`R² = 0.357`**.
 
 ---
 
@@ -25,9 +25,9 @@
 
 | Metric | Conventional Manual Cost Table | Disaggregated GBDT + USITC HTS Model | Improvement / Gate Status |
 | :--- | :---: | :---: | :---: |
-| Mean Absolute Error (40 complete styles) | `$5.63` | **`$3.58`** | **`-36.4%` error** |
-| Mean Absolute Percentage Error (MAPE) | `24.20%` | **`14.37%`** | Quantitatively lower variance |
-| Quantile Band `[P10, P90]` Coverage | N/A | **`80.0%`** | Calibrated epistemic uncertainty |
+| Mean Absolute Error (40 complete styles) | `$5.63` | **`$2.93`** | **`-47.9%` error** |
+| Mean Absolute Percentage Error (MAPE) | `24.20%` | **`13.05%`** | Quantitatively lower variance |
+| Quantile Band `[P10, P90]` Coverage | N/A | **`72.5%`** | Calibrated epistemic uncertainty |
 | Missing-Spec Detection (5 incomplete cases) | Manual fail | **`5/5 (100%)`** | Zero fabricated estimates |
 | Out-of-Distribution Abstention (5 novel cases) | None | **`5/5 (100%)`** | Auto-escalated to human specialist |
 
@@ -37,10 +37,10 @@
 
 | Metric | Static National Size-Curve Baseline | Stockout-De-Censored GBDT + HiGHS LP Solver | Improvement |
 | :--- | :---: | :---: | :---: |
-| Holdout Size-Level Forecast WAPE (8 weeks) | Static ratios | **`16.74%`** | Captures local store-size skew |
-| Average Stockout Rate across 20 Disruptions | `37.31%` | **`32.36%`** | Lower unmet store demand |
-| Average Excess Inventory Units per Scenario | `37.9` | **`2.3`** | **`-93.9%` excess stock** |
-| Average Net Margin Improvement | Baseline | **`+9.11%`** | Higher full-price sell-through |
+| Holdout Size-Level Forecast WAPE (8 weeks) | Static ratios | **`16.67%`** | Captures local store-size skew |
+| Average Stockout Rate across 20 Disruptions | `37.31%` | **`32.38%`** | Lower unmet store demand |
+| Average Excess Inventory Units per Scenario | `37.9` | **`2.4`** | **`-93.8%` excess stock** |
+| Average Net Margin Improvement | Baseline | **`+9.08%`** | Higher full-price sell-through |
 
 ---
 

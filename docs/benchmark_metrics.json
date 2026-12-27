@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-27T20:40:35.274746+00:00",
+  "generated_at_utc": "2026-12-27T20:58:13.144603+00:00",
   "public_data_provenance": {
     "census_mrts_naics448": {
       "source": "U.S. Census Bureau MRTS (NAICS 448 Clothing Stores via FRED)",
@@ -42,34 +42,34 @@
     "total_records": 1197,
     "train_records": 957,
     "test_records": 240,
-    "ml_mae": 0.0857,
+    "ml_mae": 0.0868,
     "historical_mean_mae": 0.1172,
     "target_baseline_mae": 0.0888,
-    "error_reduction_vs_mean_pct": 26.9,
-    "error_reduction_vs_target_pct": 3.5,
-    "ml_r2": 0.396
+    "error_reduction_vs_mean_pct": 25.9,
+    "error_reduction_vs_target_pct": 2.3,
+    "ml_r2": 0.357
   },
   "module_1_costing_50_scenarios": {
     "total_scenarios": 50,
     "in_distribution_count": 40,
-    "ml_mae_usd": 3.58,
-    "ml_mape_pct": 14.37,
+    "ml_mae_usd": 2.93,
+    "ml_mape_pct": 13.05,
     "manual_baseline_mae_usd": 5.63,
     "manual_baseline_mape_pct": 24.2,
-    "error_reduction_pct": 36.4,
-    "p10_p90_interval_coverage_pct": 80.0,
+    "error_reduction_pct": 47.9,
+    "p10_p90_interval_coverage_pct": 72.5,
     "missing_input_detection": "5/5 (100%)",
     "ood_abstention_detection": "5/5 (100%)"
   },
   "module_2_allocation_20_disruptions": {
     "networks_evaluated": 2,
     "disruption_scenarios": 20,
-    "avg_holdout_forecast_wape_pct": 16.74,
+    "avg_holdout_forecast_wape_pct": 16.67,
     "baseline_avg_stockout_rate_pct": 37.31,
-    "optimized_avg_stockout_rate_pct": 32.36,
+    "optimized_avg_stockout_rate_pct": 32.38,
     "baseline_avg_excess_units": 37.9,
-    "optimized_avg_excess_units": 2.3,
-    "excess_inventory_reduction_pct": 93.9,
-    "avg_net_margin_lift_pct": 9.11
+    "optimized_avg_excess_units": 2.4,
+    "excess_inventory_reduction_pct": 93.8,
+    "avg_net_margin_lift_pct": 9.08
   }
 }

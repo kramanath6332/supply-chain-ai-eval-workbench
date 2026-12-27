@@ -1,0 +1,341 @@
+{
+  "trained_at_utc": "2026-12-27T20:56:17.264322+00:00",
+  "uci_factory_100pct_real": {
+    "winning_model_name": "VotingEnsemble (ExtraTrees+GradientBoosting+HistGradientBoosting)",
+    "total_records": 1197,
+    "train_records": 957,
+    "test_records": 240,
+    "train_mae": 0.0672,
+    "cv_mae": 0.0975,
+    "holdout_mae": 0.0868,
+    "holdout_r2": 0.357,
+    "historical_mean_mae": 0.1172,
+    "target_baseline_mae": 0.0888,
+    "error_reduction_vs_mean_pct": 25.9,
+    "error_reduction_vs_target_pct": 2.3,
+    "leaderboard": [
+      {
+        "model": "VotingEnsemble (ExtraTrees+GradientBoosting+HistGradientBoosting)",
+        "cv_mae": 0.0975,
+        "train_mae": 0.0672,
+        "holdout_mae": 0.0868,
+        "holdout_r2": 0.357,
+        "best_params": {
+          "ensemble": "VotingEnsemble",
+          "base": "ExtraTrees+GradientBoosting+HistGradientBoosting"
+        }
+      },
+      {
+        "model": "ExtraTrees",
+        "cv_mae": 0.0983,
+        "train_mae": 0.0617,
+        "holdout_mae": 0.088,
+        "holdout_r2": 0.258,
+        "best_params": {
+          "max_depth": 12,
+          "min_samples_leaf": 4
+        }
+      },
+      {
+        "model": "GradientBoosting (Huber)",
+        "cv_mae": 0.0988,
+        "train_mae": 0.0695,
+        "holdout_mae": 0.0841,
+        "holdout_r2": 0.4,
+        "best_params": {
+          "learning_rate": 0.07,
+          "max_depth": 3,
+          "n_estimators": 90
+        }
+      },
+      {
+        "model": "HistGradientBoosting",
+        "cv_mae": 0.1028,
+        "train_mae": 0.0741,
+        "holdout_mae": 0.0919,
+        "holdout_r2": 0.325,
+        "best_params": {
+          "learning_rate": 0.08,
+          "max_depth": 3,
+          "min_samples_leaf": 15
+        }
+      },
+      {
+        "model": "RandomForest",
+        "cv_mae": 0.1051,
+        "train_mae": 0.0609,
+        "holdout_mae": 0.0819,
+        "holdout_r2": 0.414,
+        "best_params": {
+          "max_depth": 12,
+          "min_samples_leaf": 4
+        }
+      },
+      {
+        "model": "Ridge",
+        "cv_mae": 0.1119,
+        "train_mae": 0.0965,
+        "holdout_mae": 0.1046,
+        "holdout_r2": -0.058,
+        "best_params": {
+          "alpha": 10.0
+        }
+      },
+      {
+        "model": "StackingEnsemble (ExtraTrees+GradientBoosting+HistGradientBoosting)",
+        "cv_mae": 0.1139,
+        "train_mae": 0.0767,
+        "holdout_mae": 0.0858,
+        "holdout_r2": 0.363,
+        "best_params": {
+          "ensemble": "StackingEnsemble",
+          "base": "ExtraTrees+GradientBoosting+HistGradientBoosting"
+        }
+      },
+      {
+        "model": "NeuralNet (MLP)",
+        "cv_mae": 0.1552,
+        "train_mae": 0.0923,
+        "holdout_mae": 0.1163,
+        "holdout_r2": -0.175,
+        "best_params": {
+          "alpha": 0.1,
+          "hidden_layer_sizes": [
+            64,
+            32
+          ]
+        }
+      }
+    ],
+    "feature_importance": [
+      {
+        "Feature": "Worker Piece-Rate Incentive",
+        "Importance (%)": 38.0
+      },
+      {
+        "Feature": "Factory Target Efficiency",
+        "Importance (%)": 25.3
+      },
+      {
+        "Feature": "Sewing Team Size (Workers)",
+        "Importance (%)": 19.5
+      },
+      {
+        "Feature": "Sewing Time per Garment (SMV Minutes)",
+        "Importance (%)": 9.6
+      },
+      {
+        "Feature": "Work-in-Progress Units on Floor",
+        "Importance (%)": 3.3
+      },
+      {
+        "Feature": "Factory Department (Sewing vs Finishing)",
+        "Importance (%)": 2.6
+      },
+      {
+        "Feature": "Idle Workers Count",
+        "Importance (%)": 1.6
+      }
+    ]
+  },
+  "module_1_costing": {
+    "cqr_margin": 0.0743,
+    "target_winners": {
+      "material_usd": {
+        "winner": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+        "cv_mae": 0.377,
+        "val_mae": 0.324
+      },
+      "cmt_labor_usd": {
+        "winner": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+        "cv_mae": 0.43,
+        "val_mae": 0.372
+      },
+      "trim_hardware_usd": {
+        "winner": "GradientBoosting (Regularized)",
+        "cv_mae": 0.106,
+        "val_mae": 0.091
+      }
+    },
+    "fob_leaderboard": [
+      {
+        "model": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+        "sum_component_cv_mae_usd": 0.91,
+        "train_fob_mae_usd": 0.55,
+        "val_fob_mae_usd": 0.69,
+        "val_r2": 0.994
+      },
+      {
+        "model": "GradientBoosting (Regularized)",
+        "sum_component_cv_mae_usd": 1.03,
+        "train_fob_mae_usd": 0.44,
+        "val_fob_mae_usd": 0.81,
+        "val_r2": 0.991
+      },
+      {
+        "model": "NeuralNet (MLP)",
+        "sum_component_cv_mae_usd": 1.04,
+        "train_fob_mae_usd": 0.62,
+        "val_fob_mae_usd": 0.76,
+        "val_r2": 0.993
+      },
+      {
+        "model": "HistGradientBoosting",
+        "sum_component_cv_mae_usd": 1.07,
+        "train_fob_mae_usd": 0.41,
+        "val_fob_mae_usd": 0.79,
+        "val_r2": 0.991
+      },
+      {
+        "model": "RandomForest",
+        "sum_component_cv_mae_usd": 1.27,
+        "train_fob_mae_usd": 0.58,
+        "val_fob_mae_usd": 0.94,
+        "val_r2": 0.983
+      },
+      {
+        "model": "Ridge",
+        "sum_component_cv_mae_usd": 2.43,
+        "train_fob_mae_usd": 1.96,
+        "val_fob_mae_usd": 1.66,
+        "val_r2": 0.967
+      }
+    ],
+    "fit_diagnostics": {
+      "train_fob_mae_usd": 0.54,
+      "val_fob_mae_usd": 0.69,
+      "val_fob_r2": 0.994,
+      "cqr_margin_usd": 0.07
+    },
+    "feature_importance": [
+      {
+        "Cost Driver": "Buttons, Zippers & Trims Count",
+        "Model Weight (%)": 32.0
+      },
+      {
+        "Cost Driver": "Garment Type (Tee, Hoodie, Coat, etc.)",
+        "Model Weight (%)": 20.8
+      },
+      {
+        "Cost Driver": "Manufacturing Region (Labor Cost)",
+        "Model Weight (%)": 12.7
+      },
+      {
+        "Cost Driver": "Fabric Material",
+        "Model Weight (%)": 8.1
+      },
+      {
+        "Cost Driver": "Interior Lining Included",
+        "Model Weight (%)": 7.8
+      },
+      {
+        "Cost Driver": "Fabric Weight (GSM)",
+        "Model Weight (%)": 6.8
+      },
+      {
+        "Cost Driver": "Sewing & Seam Complexity",
+        "Model Weight (%)": 6.2
+      },
+      {
+        "Cost Driver": "Sketch Detail Density (Image AI)",
+        "Model Weight (%)": 1.5
+      }
+    ]
+  },
+  "module_2_allocation": {
+    "fit_diagnostics": {
+      "northeast_apparel": {
+        "winner": "GradientBoosting (Regularized)",
+        "cv_mae": 3.95,
+        "train_wape_pct": 15.96,
+        "holdout_wape_pct": 17.22,
+        "generalization_gap_pp": 1.26
+      },
+      "sunbelt_athleisure": {
+        "winner": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+        "cv_mae": 4.03,
+        "train_wape_pct": 16.81,
+        "holdout_wape_pct": 16.12,
+        "generalization_gap_pp": -0.69
+      }
+    },
+    "leaderboards": {
+      "northeast_apparel": [
+        {
+          "model": "GradientBoosting (Regularized)",
+          "cv_mae": 3.95,
+          "train_wape_pct": 15.96,
+          "holdout_wape_pct": 17.22
+        },
+        {
+          "model": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+          "cv_mae": 3.99,
+          "train_wape_pct": 16.66,
+          "holdout_wape_pct": 17.77
+        },
+        {
+          "model": "HistGradientBoosting",
+          "cv_mae": 4.03,
+          "train_wape_pct": 16.2,
+          "holdout_wape_pct": 17.75
+        },
+        {
+          "model": "Ridge",
+          "cv_mae": 4.09,
+          "train_wape_pct": 17.97,
+          "holdout_wape_pct": 21.53
+        },
+        {
+          "model": "RandomForest",
+          "cv_mae": 4.12,
+          "train_wape_pct": 16.16,
+          "holdout_wape_pct": 17.89
+        },
+        {
+          "model": "NeuralNet (MLP)",
+          "cv_mae": 4.59,
+          "train_wape_pct": 16.16,
+          "holdout_wape_pct": 18.11
+        }
+      ],
+      "sunbelt_athleisure": [
+        {
+          "model": "StackingEnsemble (Ridge+RF+GBDT+MLP)",
+          "cv_mae": 4.03,
+          "train_wape_pct": 16.81,
+          "holdout_wape_pct": 16.12
+        },
+        {
+          "model": "Ridge",
+          "cv_mae": 4.08,
+          "train_wape_pct": 17.48,
+          "holdout_wape_pct": 19.32
+        },
+        {
+          "model": "HistGradientBoosting",
+          "cv_mae": 4.11,
+          "train_wape_pct": 15.78,
+          "holdout_wape_pct": 15.99
+        },
+        {
+          "model": "GradientBoosting (Regularized)",
+          "cv_mae": 4.12,
+          "train_wape_pct": 15.71,
+          "holdout_wape_pct": 15.94
+        },
+        {
+          "model": "RandomForest",
+          "cv_mae": 4.26,
+          "train_wape_pct": 14.1,
+          "holdout_wape_pct": 16.15
+        },
+        {
+          "model": "NeuralNet (MLP)",
+          "cv_mae": 5.02,
+          "train_wape_pct": 16.07,
+          "holdout_wape_pct": 16.19
+        }
+      ]
+    }
+  }
+}
