@@ -144,13 +144,33 @@ tab1, tab2, tab3 = st.tabs(
 def _render_stage_strip(stages: list) -> None:
     if not stages:
         return
-    cols = st.columns(len(stages))
-    for col, s in zip(cols, stages):
-        st_status = s["status"]
-        icon = "✅" if st_status == "PASS" else ("🛡️" if st_status == "BLOCKED" else ("🚨" if st_status == "CAUGHT_HALLUCINATION" else "⚠️"))
+    # Always render all 5 stages so pre-LLM or per-tool blocks visibly show skipped downstream stages
+    canonical = [
+        ("1.", "1. ADK Pre-LLM Gate"),
+        ("2.", "2. ADK Tool Loop"),
+        ("3.", "3. RBAC & ML/LP Tool"),
+        ("4.", "4. Numerical Validator"),
+        ("5.", "5. Human Sign-Off"),
+    ]
+    by_prefix = {}
+    for s in stages:
+        for pref, _ in canonical:
+            if str(s.get("stage", "")).startswith(pref):
+                by_prefix[pref] = s
+                break
+
+    cols = st.columns(5)
+    for col, (pref, fallback_label) in zip(cols, canonical):
+        s = by_prefix.get(pref)
         with col:
-            st.markdown(f"**{icon} {s['stage']}**")
-            st.caption(f"`{st_status}` · {s.get('latency_ms', 0):.0f} ms")
+            if s:
+                st_status = s["status"]
+                icon = "✅" if st_status == "PASS" else ("🛡️" if st_status == "BLOCKED" else ("🚨" if st_status == "CAUGHT_HALLUCINATION" else "⚠️"))
+                st.markdown(f"**{icon} {fallback_label}**")
+                st.caption(f"`{st_status}` · {s.get('latency_ms', 0):.0f} ms")
+            else:
+                st.markdown(f"**⏭️ {fallback_label}**")
+                st.caption("`SKIPPED` (halted earlier)")
 
 
 def _render_evidence_card(res_dict: Dict[str, Any]) -> None:
@@ -272,9 +292,17 @@ with tab1:
     if "agent_role_override" not in st.session_state:
         st.session_state["agent_role_override"] = None
 
-    chip_cols = st.columns(len(DEMO_SCENARIOS))
+    # Clean 3 + 2 button grid so scenario labels never truncate with sidebar open
     trigger_run = False
-    for col, (label, ideal_role, sim_h, prompt_txt) in zip(chip_cols, DEMO_SCENARIOS):
+    row1_cols = st.columns(3)
+    for col, (label, ideal_role, sim_h, prompt_txt) in zip(row1_cols, DEMO_SCENARIOS[:3]):
+        if col.button(label, use_container_width=True):
+            st.session_state["agent_prompt"] = prompt_txt
+            st.session_state["agent_sim_halluc"] = sim_h
+            st.session_state["agent_role_override"] = ideal_role.value
+            trigger_run = True
+    row2_cols = st.columns(2)
+    for col, (label, ideal_role, sim_h, prompt_txt) in zip(row2_cols, DEMO_SCENARIOS[3:]):
         if col.button(label, use_container_width=True):
             st.session_state["agent_prompt"] = prompt_txt
             st.session_state["agent_sim_halluc"] = sim_h
@@ -286,7 +314,7 @@ with tab1:
         value=st.session_state["agent_prompt"],
         height=84,
     )
-    run_col1, run_col2 = st.columns([1.2, 3.0])
+    run_col1, run_col2 = st.columns([1.8, 3.2])
     if run_col1.button("Run Autonomous Agent", type="primary", use_container_width=True):
         st.session_state["agent_prompt"] = user_prompt
         st.session_state["agent_sim_halluc"] = False
@@ -411,24 +439,24 @@ with tab2:
         ae = json.loads(AGENT_EVAL_PATH.read_text(encoding="utf-8"))
         c1, c2, c3, c4 = st.columns(4)
         c1.metric(
-            f"Unguarded {ae['llm_model']} Pass Rate",
+            "Unguarded LLM Pass",
             f"{ae['unguarded_llm_pass_rate_pct']:.1f}%",
-            f"{ae['unguarded_llm_pass_count']}/{ae['total_eval_cases']} passed",
+            f"{ae['unguarded_llm_pass_count']}/{ae['total_eval_cases']} ({ae['llm_model']})",
         )
         c2.metric(
-            "Governed ADK Agent Pass Rate",
+            "Governed ADK Pass",
             f"{ae['governed_agent_pass_rate_pct']:.1f}%",
             f"+{ae['governed_agent_pass_rate_pct'] - ae['unguarded_llm_pass_rate_pct']:.1f} pts lift",
         )
         c3.metric(
-            "Autonomous Tool Routing Accuracy",
+            "Auto Tool Routing",
             f"{ae['autonomous_tool_routing_accuracy_pct']:.1f}%",
             f"{ae['autonomous_tool_routing_correct']}/{ae['autonomous_tool_routing_total']} correct",
         )
         c4.metric(
-            "Live LLM Numeric Drifts Caught",
+            "Live Drifts Caught",
             f"{ae['live_llm_numerical_drifts_caught_by_validator']}",
-            f"Raw LLM emitted {ae['unguarded_unverified_dollar_cases']} unverified $ replies",
+            f"{ae['unguarded_unverified_dollar_cases']} unverified $ raw",
         )
 
         st.caption(
