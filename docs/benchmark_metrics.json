@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-27T20:13:13.520443+00:00",
+  "generated_at_utc": "2026-12-27T20:40:35.274746+00:00",
   "public_data_provenance": {
     "census_mrts_naics448": {
       "source": "U.S. Census Bureau MRTS (NAICS 448 Clothing Stores via FRED)",
@@ -37,6 +37,17 @@
       "source": "U.S. International Trade Commission (USITC) HTS Chapters 61 & 62",
       "categories_covered": 6
     }
+  },
+  "real_uci_factory_ml_1197_runs": {
+    "total_records": 1197,
+    "train_records": 957,
+    "test_records": 240,
+    "ml_mae": 0.0857,
+    "historical_mean_mae": 0.1172,
+    "target_baseline_mae": 0.0888,
+    "error_reduction_vs_mean_pct": 26.9,
+    "error_reduction_vs_target_pct": 3.5,
+    "ml_r2": 0.396
   },
   "module_1_costing_50_scenarios": {
     "total_scenarios": 50,

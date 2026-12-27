@@ -140,6 +140,35 @@ class RetailAllocationEngine:
             test.groupby(["store_id", "size"])["pred_demand"].mean().to_dict()
         )
 
+    def get_feature_importance(self, network_name: str) -> List[Dict[str, float | str]]:
+        """Return plain-English feature importance for a network's trained demand forecaster."""
+        pipe = self._models[network_name]
+        cat_cols = ["store_id", "store_tier", "size"]
+        readable = {
+            "hist_store_size_mean": "Store-Specific Size Sales History (Stockout-Corrected)",
+            "census_seasonal_idx": "U.S. Census Monthly Retail Seasonality (NAICS 448)",
+            "promo_flag": "Promotional / Holiday Event Lift",
+            "season_sin": "Calendar Week Cycle (Sine)",
+            "season_cos": "Calendar Week Cycle (Cosine)",
+            "store_id": "Individual Store Location",
+            "store_tier": "Store Type (Urban Flagship vs Mall vs Outlet)",
+            "size": "Garment Size (XS–XXL)",
+        }
+        raw_names = list(pipe.named_steps["prep"].get_feature_names_out())
+        raw_imps = pipe.named_steps["reg"].feature_importances_
+        grouped: Dict[str, float] = {}
+        for fname, imp in zip(raw_names, raw_imps):
+            clean = fname.split("__", 1)[-1]
+            base = clean
+            for c in cat_cols:
+                if clean.startswith(f"{c}_"):
+                    base = c
+                    break
+            label = readable.get(base, base)
+            grouped[label] = grouped.get(label, 0.0) + float(imp)
+        ranked = sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
+        return [{"Demand Driver": k, "Model Weight (%)": round(v * 100.0, 1)} for k, v in ranked if v > 0.005]
+
     def _static_baseline_allocation(
         self,
         stores: List[str],

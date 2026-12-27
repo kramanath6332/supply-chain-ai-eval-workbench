@@ -25,6 +25,7 @@ from data.synthetic_garments import (
 from data.synthetic_retail_network import generate_20_disruption_scenarios
 from src.allocation_engine import RetailAllocationEngine
 from src.costing_engine import GarmentCostingEngine
+from src.factory_efficiency_model import train_real_uci_factory_model
 from src.router_validator import SupplyChainOrchestrator
 from src.schemas import DecisionStatus, UserContext, UserRole
 
@@ -123,9 +124,21 @@ def run_all_benchmarks() -> Dict:
         "avg_net_margin_lift_pct": round(float(np.mean(margin_lifts)), 2),
     }
 
+    uci_ml = train_real_uci_factory_model(seed=42)
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "public_data_provenance": get_public_data_provenance_summary(),
+        "real_uci_factory_ml_1197_runs": {
+            "total_records": uci_ml.total_records,
+            "train_records": uci_ml.train_records,
+            "test_records": uci_ml.test_records,
+            "ml_mae": uci_ml.ml_mae,
+            "historical_mean_mae": uci_ml.historical_mean_mae,
+            "target_baseline_mae": uci_ml.target_baseline_mae,
+            "error_reduction_vs_mean_pct": uci_ml.error_reduction_vs_mean_pct,
+            "error_reduction_vs_target_pct": uci_ml.error_reduction_vs_target_pct,
+            "ml_r2": uci_ml.ml_r2,
+        },
         "module_1_costing_50_scenarios": m1_summary,
         "module_2_allocation_20_disruptions": m2_summary,
     }
@@ -133,6 +146,7 @@ def run_all_benchmarks() -> Dict:
 
 def write_markdown_report(results: Dict, out_dir: Path) -> None:
     prov = results["public_data_provenance"]
+    uci_ml = results["real_uci_factory_ml_1197_runs"]
     m1 = results["module_1_costing_50_scenarios"]
     m2 = results["module_2_allocation_20_disruptions"]
 
@@ -152,6 +166,10 @@ def write_markdown_report(results: Dict, out_dir: Path) -> None:
 | **U.S. Bureau of Labor Statistics (BLS)** | `PCU31523152`, `WPU03`, `IR40000`, `IP61` + OEWS `SOC 51-6031` | `{prov['bls_apparel_indices']['records']}` months (`{prov['bls_apparel_indices']['window']}`) | Anchors Module 1 textile PPI inflation (`{prov['bls_apparel_indices']['textile_inflation_vs_2019']}×` vs 2019) & U.S. sewing wage (`${prov['bls_apparel_indices']['us_sewing_mean_wage_usd_hr']}/hr`) |
 | **UCI ML Repository #597** (CC BY 4.0) | Garment Factory Employee Productivity (`SMV`, efficiency) | `{prov['uci_garment_factory_597']['records']}` runs (`{prov['uci_garment_factory_597']['sewing_runs']}` sewing) | Calibrates Module 1 Cut-Make-Trim SMV quantiles (median `{prov['uci_garment_factory_597']['median_smv_minutes']} min`) & floor efficiency (`{prov['uci_garment_factory_597']['mean_sewing_efficiency']*100:.1f}%`) |
 | **USITC Harmonized Tariff Schedule** | HTS Chapters 61 & 62 (`6109`, `6104`, `6110`, `6201`, `6205`) | `{prov['usitc_hts_apparel']['categories_covered']}` apparel categories | Computes exact statutory MFN & regional tariff-shock landed duties |
+
+### Direct 100% Real-Data ML Verification (UCI #597 Raw Factory Records — Zero Synthetic Targets)
+- Trained `GradientBoostingRegressor` chronologically on `{uci_ml['train_records']}` real factory production runs and evaluated on `{uci_ml['test_records']}` future runs:
+  - **Holdout MAE:** **`{uci_ml['ml_mae']:.4f}`** vs. historical average **`{uci_ml['historical_mean_mae']:.4f}`** (**`-{uci_ml['error_reduction_vs_mean_pct']}%`** error reduction) and beats the factory's posted target (**`{uci_ml['target_baseline_mae']:.4f}`**, **`-{uci_ml['error_reduction_vs_target_pct']}%`** error) with **`R² = {uci_ml['ml_r2']:.3f}`**.
 
 ---
 

@@ -1,6 +1,6 @@
 # Reproducible Benchmark Evaluation Report
 
-**Generated (UTC):** `2026-12-27T20:13:13.520443+00:00`  
+**Generated (UTC):** `2026-12-27T20:40:35.274746+00:00`  
 **Data Provenance:** Hybrid **verified public U.S. government & academic datasets** (U.S. Census MRTS NAICS 448, BLS PPI/Import Price Indices & OEWS SOC 51-6031, UCI #597 Garment Factory Productivity, USITC HTS Chapters 61 & 62) paired with transparent synthetic augmentation **only** where no public dataset exists (factory-level trim BOM quotes & store-size stockout logs). Contains zero proprietary employer data.  
 **Alignment:** White House *America's AI Action Plan* (July 2025 — AI Evaluations Ecosystem) and NIST AI 100-1 & AI 600-1.
 
@@ -14,6 +14,10 @@
 | **U.S. Bureau of Labor Statistics (BLS)** | `PCU31523152`, `WPU03`, `IR40000`, `IP61` + OEWS `SOC 51-6031` | `95` months (`2019-01-01 to 2026-11-01`) | Anchors Module 1 textile PPI inflation (`1.3463×` vs 2019) & U.S. sewing wage (`$18.08/hr`) |
 | **UCI ML Repository #597** (CC BY 4.0) | Garment Factory Employee Productivity (`SMV`, efficiency) | `1197` runs (`691` sewing) | Calibrates Module 1 Cut-Make-Trim SMV quantiles (median `22.52 min`) & floor efficiency (`72.2%`) |
 | **USITC Harmonized Tariff Schedule** | HTS Chapters 61 & 62 (`6109`, `6104`, `6110`, `6201`, `6205`) | `6` apparel categories | Computes exact statutory MFN & regional tariff-shock landed duties |
+
+### Direct 100% Real-Data ML Verification (UCI #597 Raw Factory Records — Zero Synthetic Targets)
+- Trained `GradientBoostingRegressor` chronologically on `957` real factory production runs and evaluated on `240` future runs:
+  - **Holdout MAE:** **`0.0857`** vs. historical average **`0.1172`** (**`-26.9%`** error reduction) and beats the factory's posted target (**`0.0888`**, **`-3.5%`** error) with **`R² = 0.396`**.
 
 ---
 

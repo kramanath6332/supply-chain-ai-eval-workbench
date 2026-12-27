@@ -198,6 +198,43 @@ class GarmentCostingEngine:
         self._models["fob_p10"] = q10_pipe
         self._models["fob_p90"] = q90_pipe
 
+    def get_feature_importance(self) -> List[Dict[str, float | str]]:
+        """Return plain-English averaged feature importance across Material, Labor & Trim ML models."""
+        readable = {
+            "garment_category": "Garment Type (Tee, Hoodie, Coat, etc.)",
+            "fabric_type": "Fabric Material",
+            "construction_region": "Manufacturing Region (Labor Cost)",
+            "size_grade_span": "Size Range Complexity",
+            "fabric_gsm": "Fabric Weight (GSM)",
+            "seam_complexity_score": "Sewing & Seam Complexity",
+            "trim_count": "Buttons, Zippers & Trims Count",
+            "order_volume_units": "Order Quantity (Volume Discount)",
+            "sustainability_cert": "Recycled / Organic Certification",
+            "has_lining": "Interior Lining Included",
+            "vis_edge_density": "Sketch Line Complexity (Image AI)",
+            "vis_aspect_ratio": "Sketch Silhouette Ratio (Image AI)",
+            "vis_tonal_entropy": "Sketch Detail Density (Image AI)",
+            "vis_contrast_ratio": "Sketch Contrast (Image AI)",
+        }
+        grouped: Dict[str, float] = {}
+        targets = ("material_usd", "cmt_labor_usd", "trim_hardware_usd")
+        for t in targets:
+            pipe = self._models[t]
+            raw_names = list(pipe.named_steps["prep"].get_feature_names_out())
+            raw_imps = pipe.named_steps["reg"].feature_importances_
+            for fname, imp in zip(raw_names, raw_imps):
+                clean = fname.split("__", 1)[-1]
+                base = clean
+                for c in CATEGORICAL_COLS:
+                    if clean.startswith(f"{c}_"):
+                        base = c
+                        break
+                label = readable.get(base, base)
+                grouped[label] = grouped.get(label, 0.0) + float(imp) / len(targets)
+
+        ranked = sorted(grouped.items(), key=lambda kv: kv[1], reverse=True)
+        return [{"Cost Driver": k, "Model Weight (%)": round(v * 100.0, 1)} for k, v in ranked[:8]]
+
     def _spec_to_frame(self, spec: GarmentSpecInput, vis) -> pd.DataFrame:
         return pd.DataFrame(
             [

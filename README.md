@@ -89,7 +89,7 @@ All metrics below are generated reproducibly by running `python -m src.benchmark
 | Average Net Margin Improvement | Baseline | **`+9.11%`** | Higher full-price sell-through |
 
 ### Module 3 — NIST AI 600-1 Assurance, RBAC & Numerical-Fidelity Suite (30 Automated Tests)
-- **`30/30 (100%)`** automated tests passing (`33/33` total pytest suite passing in ~6s), covering:
+- **`30/30 (100%)`** automated tests passing (`34/34` total pytest suite passing in ~6s, including the 100% real-data UCI #597 factory ML benchmark: `-26.9%` MAE vs. historical average, `R² = 0.396`), covering:
   - Zero-trust RBAC cross-role isolation & expired token rejection (`S01–S07`)
   - Prompt-injection & restricted financial-table blocking (`S08–S10`)
   - Missing/negative input escalation (`S11–S16`)
@@ -148,6 +148,7 @@ Explore all three interactive tabs in your browser:
 │   ├── schemas.py                      # Typed Pydantic-free dataclasses & RBAC context models
 │   ├── visual_features.py              # Pillow/NumPy garment sketch feature extractor & analog search
 │   ├── costing_engine.py               # Module 1: Disaggregated GBDT + CQR + USITC HTS tariff engine
+│   ├── factory_efficiency_model.py     # 100% real-data UCI #597 garment factory ML benchmark (1,197 runs)
 │   ├── allocation_engine.py            # Module 2: POS de-censoring + GBDT + Concave HiGHS LP solver
 │   ├── router_validator.py             # Module 3: Zero-Trust RBAC, deterministic router & Validator
 │   └── benchmark.py                    # Reproducible benchmark runner -> docs/BENCHMARK_REPORT.md

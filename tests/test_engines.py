@@ -4,6 +4,7 @@ from data.synthetic_garments import create_sample_garment_sketch, generate_50_sc
 from data.synthetic_retail_network import generate_20_disruption_scenarios
 from src.allocation_engine import RetailAllocationEngine
 from src.costing_engine import GarmentCostingEngine
+from src.factory_efficiency_model import train_real_uci_factory_model
 from src.schemas import GarmentSpecInput
 
 
@@ -74,3 +75,12 @@ def test_module2_lp_allocation_outperforms_static_baseline():
         if out.optimized_net_margin_usd >= out.baseline_net_margin_usd:
             wins += 1
     assert wins >= 18  # LP solver should match or outperform static baseline across disruptions
+
+
+def test_real_uci_garment_factory_ml_benchmark():
+    summary = train_real_uci_factory_model(seed=42)
+    assert summary.total_records == 1197
+    assert summary.ml_mae < summary.historical_mean_mae
+    assert summary.ml_mae < summary.target_baseline_mae
+    assert summary.ml_r2 > 0.30
+    assert len(summary.feature_importance) >= 5
