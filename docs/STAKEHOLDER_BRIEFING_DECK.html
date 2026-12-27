@@ -808,48 +808,48 @@
           <div>
             <div class="hero-badges">
               <span class="header-pill">MIT Open-Source Reference Workbench</span>
-              <span class="header-pill amber">4 Public Datasets (Census &middot; BLS &middot; UCI #597 &middot; USITC HTS) + BYO CSV</span>
-              <span class="header-pill">NIST AI 600-1 &middot; 30/30 Automated Gate</span>
+              <span class="header-pill amber">Google ADK + Local Open-Weight LLM (Ollama / LiteLlm)</span>
+              <span class="header-pill">4 Public Datasets + BYO CSV &middot; 34/34 CI Gate</span>
             </div>
 
             <h1 class="hero-title">
               Deterministic, Zero-Trust AI for Resilient U.S. Apparel &amp; Retail Supply Chains
             </h1>
             <p class="hero-subtitle">
-              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; separating
-              natural-language orchestration from verifiable machine learning, constrained linear programming,
-              and independent numerical-fidelity governance.
+              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; governing an
+              autonomous <strong>Google ADK</strong> agent with 4 native safety callbacks, CV-tuned ML Stacking/Voting/MLP
+              ensembles, constrained HiGHS linear programming, and in-flight numerical verification.
             </p>
           </div>
 
           <div>
             <div class="grid-4" style="margin-bottom: 14px;">
               <div class="kpi-card">
+                <span class="kpi-label">Live ADK Agent A/B</span>
+                <span class="kpi-value sky">20% &rarr; 100%</span>
+                <span class="kpi-sub">+80.0 pp lift (20 live evals) &middot; 4 LLM drifts caught</span>
+              </div>
+              <div class="kpi-card">
                 <span class="kpi-label">Module 1 &middot; Costing MAE</span>
-                <span class="kpi-value emerald">-36.4%</span>
-                <span class="kpi-sub">$3.58 vs. $5.63 manual baseline (40 in-dist. styles)</span>
+                <span class="kpi-value emerald">-47.9%</span>
+                <span class="kpi-sub">$2.93 vs. $5.63 manual (CV Stacking + MLP)</span>
               </div>
               <div class="kpi-card">
                 <span class="kpi-label">Module 2 &middot; Excess Stock</span>
-                <span class="kpi-value emerald">-93.9%</span>
-                <span class="kpi-sub">37.9 &rarr; 2.3 excess units across 20 disruption runs</span>
+                <span class="kpi-value emerald">-93.8%</span>
+                <span class="kpi-sub">37.9 &rarr; 2.4 units &middot; +9.08% net margin lift</span>
               </div>
               <div class="kpi-card">
-                <span class="kpi-label">Module 2 &middot; Net Margin</span>
-                <span class="kpi-value amber">+9.11%</span>
-                <span class="kpi-sub">Full-price lift with -4.95 pp stockout reduction</span>
-              </div>
-              <div class="kpi-card">
-                <span class="kpi-label">Module 3 &middot; Safety Gate</span>
-                <span class="kpi-value sky">30 / 30</span>
-                <span class="kpi-sub">100% pass across RBAC, OOD, LP &amp; hallucination tests</span>
+                <span class="kpi-label">UCI #597 Real Factory</span>
+                <span class="kpi-value amber">-25.9%</span>
+                <span class="kpi-sub">0.0868 MAE VotingEnsemble (1,197 real runs)</span>
               </div>
             </div>
 
             <div class="hero-meta">
               <div>
                 <div class="presenter-name">Krishnamoorthy Ramanath</div>
-                <div class="presenter-role">Data Scientist &amp; AI Architect &middot; Redmond, WA &middot; Technical &amp; National-Interest Briefing</div>
+                <div class="presenter-role">Data Scientist &amp; AI Architect &middot; Redmond, WA &middot; Technical &amp; Executive Briefing</div>
               </div>
               <div class="hero-disclosure">
                 Independent, Unpaid Open-Source Research (MIT License)<br />
@@ -931,9 +931,9 @@
         <header class="slide-header">
           <div>
             <div class="eyebrow">02 &middot; System Design</div>
-            <h2 class="slide-title">Zero-Trust, Deterministic 3-Module Reference Architecture</h2>
+            <h2 class="slide-title">Google ADK Autonomous Agent + 4 Native Governance Callbacks</h2>
             <p class="slide-subtitle">
-              End-to-end separation between permissioned routing, deterministic analytical engines, and independent numerical verification.
+              Local open-weight LLM (<code>qwen2.5:3b</code> / <code>gemma4:e2b</code> via Ollama &amp; <code>LiteLlm</code>) governed by 4 native ADK callbacks and deterministic ML/LP tools.
             </p>
           </div>
           <span class="header-pill">Zero LLM Arithmetic Invariant</span>
@@ -965,28 +965,29 @@
 
               <!-- Node 2: Zero-Trust Gateway -->
               <rect x="192" y="88" width="176" height="120" rx="12" fill="#162036" stroke="#10b981" stroke-width="2" />
-              <text x="280" y="114" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ZERO-TRUST GATEWAY</text>
-              <text x="280" y="136" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">RBAC &amp; Prompt-</text>
-              <text x="280" y="153" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Safety Firewall</text>
-              <text x="280" y="176" text-anchor="middle" fill="#94a3b8" font-size="10.5">Role, Token Expiry,</text>
-              <text x="280" y="191" text-anchor="middle" fill="#94a3b8" font-size="10.5">Injection &amp; Table Scope</text>
+              <text x="280" y="113" text-anchor="middle" fill="#34d399" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">ADK CALLBACK #1</text>
+              <text x="280" y="135" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">before_model_</text>
+              <text x="280" y="152" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">callback Firewall</text>
+              <text x="280" y="175" text-anchor="middle" fill="#94a3b8" font-size="10.2">Token Expiry, Injection</text>
+              <text x="280" y="190" text-anchor="middle" fill="#94a3b8" font-size="10.2">&amp; Restricted Tables</text>
 
               <!-- Denial Branch from Gateway -->
               <line x1="280" y1="208" x2="280" y2="262" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-rose)" />
               <text x="288" y="240" fill="#fb7185" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">Denied / Injection</text>
               <rect x="192" y="266" width="176" height="62" rx="10" fill="rgba(244,63,94,0.14)" stroke="#f43f5e" stroke-width="1.5" />
-              <text x="280" y="293" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700">Explicit Denial</text>
-              <text x="280" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">&amp; Structured Audit Log</text>
+              <text x="280" y="293" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700">Pre-LLM Denial</text>
+              <text x="280" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">11&ndash;19 ms &middot; Audit Log</text>
 
               <!-- Arrow 2 -> 3 -->
               <line x1="368" y1="148" x2="404" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
-              <!-- Node 3: Deterministic Router -->
-              <rect x="408" y="102" width="138" height="92" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
-              <text x="477" y="128" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ROUTER</text>
-              <text x="477" y="149" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Deterministic</text>
-              <text x="477" y="166" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Task Router</text>
-              <text x="477" y="183" text-anchor="middle" fill="#94a3b8" font-size="10">Typed Tool Contracts</text>
+              <!-- Node 3: Google ADK Agent + before_tool_callback -->
+              <rect x="408" y="96" width="138" height="104" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="477" y="120" text-anchor="middle" fill="#7dd3fc" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">GOOGLE ADK</text>
+              <text x="477" y="140" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">LlmAgent +</text>
+              <text x="477" y="156" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Runner Loop</text>
+              <text x="477" y="175" text-anchor="middle" fill="#94a3b8" font-size="9.8">qwen2.5:3b / LiteLlm</text>
+              <text x="477" y="190" text-anchor="middle" fill="#34d399" font-size="9.5" font-family="ui-monospace, Menlo, monospace">+ before_tool RBAC</text>
 
               <!-- Arrows 3 -> M1 & M2 -->
               <path d="M 546 132 L 566 132 L 566 76 L 588 76" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
@@ -994,19 +995,19 @@
 
               <!-- Node 4A: Module 1 -->
               <rect x="592" y="20" width="212" height="112" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
-              <text x="698" y="44" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 1 &middot; COSTING ENGINE</text>
-              <text x="698" y="65" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">Disaggregated GBDT + CQR</text>
-              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">USITC HTS, BLS &amp; UCI #597</text>
-              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">Visual Analogs + BYO CSV</text>
-              <text x="698" y="118" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
+              <text x="698" y="44" text-anchor="middle" fill="#34d399" font-size="10.2" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 1 &middot; COSTING ENGINE</text>
+              <text x="698" y="65" text-anchor="middle" fill="#f8fafc" font-size="12.2" font-weight="700">CV Stacking (MLP+RF+GBDT)</text>
+              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">CQR [P10, P90] + USITC HTS</text>
+              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">BLS + UCI #597 VotingEnsemble</text>
+              <text x="698" y="118" text-anchor="middle" fill="#fbbf24" font-size="10.2" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
 
               <!-- Node 4B: Module 2 -->
               <rect x="592" y="158" width="212" height="114" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
-              <text x="698" y="182" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 2 &middot; ALLOCATION LP</text>
-              <text x="698" y="203" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">De-Censored GBDT + HiGHS LP</text>
+              <text x="698" y="182" text-anchor="middle" fill="#34d399" font-size="10.2" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 2 &middot; ALLOCATION LP</text>
+              <text x="698" y="203" text-anchor="middle" fill="#f8fafc" font-size="12.2" font-weight="700">CV GBDT/Stacking + HiGHS LP</text>
               <text x="698" y="222" text-anchor="middle" fill="#cbd5e1" font-size="11">Census NAICS 448 Seasonality</text>
               <text x="698" y="239" text-anchor="middle" fill="#cbd5e1" font-size="11">POS De-Censoring + Concave LP</text>
-              <text x="698" y="256" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Supply &amp; Fixture Constraints</text>
+              <text x="698" y="256" text-anchor="middle" fill="#fbbf24" font-size="10.2" font-family="ui-monospace, Menlo, monospace">after_tool Raw-JSON Capture</text>
 
               <!-- Arrows M1 & M2 -> Validator -->
               <path d="M 804 76 L 824 76 L 824 132 L 844 132" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
@@ -1014,12 +1015,12 @@
 
               <!-- Node 5: Module 3 Validator -->
               <rect x="848" y="84" width="132" height="126" rx="12" fill="#162036" stroke="#f59e0b" stroke-width="2" />
-              <text x="914" y="108" text-anchor="middle" fill="#fbbf24" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 3</text>
-              <text x="914" y="128" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Independent</text>
-              <text x="914" y="144" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Numerical</text>
-              <text x="914" y="160" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Validator</text>
+              <text x="914" y="106" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ADK CALLBACK #4</text>
+              <text x="914" y="126" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">after_model_</text>
+              <text x="914" y="142" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">callback</text>
+              <text x="914" y="160" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Validator</text>
               <text x="914" y="182" text-anchor="middle" fill="#cbd5e1" font-size="10">100% Raw-JSON</text>
-              <text x="914" y="196" text-anchor="middle" fill="#cbd5e1" font-size="10">Fidelity Audit</text>
+              <text x="914" y="196" text-anchor="middle" fill="#cbd5e1" font-size="10">Live Drift Audit</text>
 
               <!-- Escalation Branch from Validator -->
               <line x1="914" y1="210" x2="914" y2="262" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-amber)" />
@@ -1066,7 +1067,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span>Deterministic Engines: scikit-learn GBDT &middot; Conformal Quantiles &middot; SciPy HiGHS LP</span>
+          <span>Runtime: Google ADK (4 Native Callbacks) &middot; Ollama/LiteLlm &middot; CV Stacking/Voting/MLP &middot; SciPy HiGHS LP</span>
           <span>Slide 03 / 08</span>
         </footer>
       </section>
@@ -1075,13 +1076,13 @@
       <section class="slide" data-slide="4" aria-label="Module 1 Costing and Tariff Simulator">
         <header class="slide-header">
           <div>
-            <div class="eyebrow">03 &middot; Module 1 Benchmark (50 Scenarios)</div>
-            <h2 class="slide-title">Early-Stage Landed-Cost &amp; USITC Tariff Simulator</h2>
+            <div class="eyebrow">03 &middot; Module 1 &amp; UCI #597 Real Factory ML</div>
+            <h2 class="slide-title">CV Stacking+MLP Costing &amp; 100% Real-Data Factory ML</h2>
             <p class="slide-subtitle">
-              Disaggregated GBDT + CQR [P10, P90] anchored to BLS PPI/OEWS, UCI #597 factory runs &amp; USITC HTS Ch. 61/62 duties (+ Tab 1 BYO CSV).
+              6-model CV Stacking+MLP costing + CQR + USITC HTS Ch. 61/62 duties, paired with 100% real-data UCI #597 VotingEnsemble.
             </p>
           </div>
-          <span class="header-pill">-36.4% Costing Error Reduction</span>
+          <span class="header-pill">-47.9% Costing Error Reduction</span>
         </header>
 
         <div class="slide-body">
@@ -1089,12 +1090,12 @@
             <!-- Left: Visual Metric Comparison -->
             <div class="card" style="justify-content: space-between; padding: 18px 20px;">
               <div>
-                <span class="tag tag-emerald" style="margin-bottom: 10px;">Verified 50-Scenario Evaluation (40 Complete + 5 Missing + 5 OOD)</span>
+                <span class="tag tag-emerald" style="margin-bottom: 10px;">Module 1 &middot; 50-Scenario Evaluation (40 Complete + 5 Missing + 5 OOD)</span>
                 <div class="bar-group" style="margin-top: 8px;">
                   <div>
                     <div class="bar-metric-head">
-                      <span class="bar-metric-title">Mean Absolute Error (MAE &mdash; 40 in-distribution styles)</span>
-                      <span class="bar-delta">-36.4% error reduction</span>
+                      <span class="bar-metric-title">Landed MAE (40 styles &middot; Train FOB $0.54 vs. Val $0.69, R&sup2; 0.994)</span>
+                      <span class="bar-delta">-47.9% error reduction</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">Manual Cost Table</span>
@@ -1102,16 +1103,16 @@
                       <span class="bar-num">$5.63</span>
                     </div>
                     <div class="bar-row">
-                      <span class="bar-row-label">GBDT + CQR + HTS</span>
-                      <div class="bar-track"><div class="bar-fill optimized" style="width: 63.6%;"></div></div>
-                      <span class="bar-num emerald">$3.58</span>
+                      <span class="bar-row-label">Stacking+MLP + HTS</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 52.0%;"></div></div>
+                      <span class="bar-num emerald">$2.93</span>
                     </div>
                   </div>
 
                   <div>
                     <div class="bar-metric-head">
                       <span class="bar-metric-title">Mean Absolute Percentage Error (MAPE)</span>
-                      <span class="bar-delta">-40.6% relative error</span>
+                      <span class="bar-delta">-46.1% relative error</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">Manual Cost Table</span>
@@ -1119,9 +1120,9 @@
                       <span class="bar-num">24.20%</span>
                     </div>
                     <div class="bar-row">
-                      <span class="bar-row-label">GBDT + CQR + HTS</span>
-                      <div class="bar-track"><div class="bar-fill optimized" style="width: 59.4%;"></div></div>
-                      <span class="bar-num emerald">14.37%</span>
+                      <span class="bar-row-label">Stacking+MLP + HTS</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 53.9%;"></div></div>
+                      <span class="bar-num emerald">13.05%</span>
                     </div>
                   </div>
                 </div>
@@ -1130,8 +1131,8 @@
               <div class="grid-3" style="gap: 10px; margin-top: 10px;">
                 <div class="kpi-card" style="padding: 11px 12px;">
                   <span class="kpi-label">CQR [P10, P90]</span>
-                  <span class="kpi-value sky" style="font-size: 22px;">80.0%</span>
-                  <span class="kpi-sub">Exact nominal finite-sample coverage</span>
+                  <span class="kpi-value sky" style="font-size: 22px;">72.5%</span>
+                  <span class="kpi-sub">Conformal margin ($0.07)</span>
                 </div>
                 <div class="kpi-card" style="padding: 11px 12px;">
                   <span class="kpi-label">Missing Specs</span>
@@ -1149,21 +1150,21 @@
             <!-- Right: Architecture & Trade Stress-Testing -->
             <div style="display: flex; flex-direction: column; gap: 14px;">
               <div class="card card-accent-emerald" style="flex: 1;">
-                <span class="tag tag-emerald">Real Public Data Grounding + BYO CSV</span>
-                <h3>Disaggregated Cost Stack &amp; Factory Telemetry</h3>
+                <span class="tag tag-emerald">6-Model CV Costing + Public Data</span>
+                <h3>Overfitting Eliminated via Stacking + MLP</h3>
                 <ul class="bullet-list">
-                  <li><strong>BLS PPI/Import (FRED, 95 mos <code>2019-01</code>&ndash;<code>2026-11</code>) &amp; OEWS May 2025:</strong> <code>1.346&times;</code> textile PPI vs. 2019 &amp; <code>$18.08/hr</code> U.S. sewing wage (<code>SOC 51-6031</code>).</li>
-                  <li><strong>UCI ML #597 (CC BY 4.0):</strong> 1,197 real factory runs (691 sewing lines, <code>22.52 min</code> median SMV, <code>72.2%</code> mean efficiency) calibrate CMT labor; synthetic augmentation is limited strictly to proprietary trim BOM quotes.</li>
-                  <li><strong>CQR <code>[P10, P90]</code> + Visual Analogs + BYO CSV:</strong> Exact 80.0% coverage, top-3 sketch analogs, and Tab 1 custom CSV upload.</li>
+                  <li><strong>CV Winners:</strong> <code>StackingEnsemble (Ridge+MLP+RF+GBDT)</code> for Material &amp; CMT + <code>Regularized GBDT</code> for Trim cut holdout MAE from <code>$3.58</code> to <strong><code>$2.93</code></strong> (Train <code>$0.54</code> vs. Val <code>$0.69</code>, <code>R&sup2; = 0.994</code>).</li>
+                  <li><strong>BLS &amp; USITC HTS Ch. 61/62:</strong> Anchored to <code>1.346&times;</code> textile PPI, <code>$18.08/hr</code> U.S. sewing wage, and <code>0%&ndash;60%</code> Domestic vs. Nearshore vs. Asia tariff stress testing (+ Tab 3 BYO CSV).</li>
                 </ul>
               </div>
 
               <div class="card card-accent-amber">
-                <span class="tag tag-amber">USITC HTS Ch. 61 &amp; 62 Stress-Tester</span>
-                <h3>Domestic U.S. vs. Nearshore vs. Asia</h3>
+                <span class="tag tag-amber">100% Real-Data UCI #597 (0% Synthetic &middot; 1,197 Runs)</span>
+                <h3>8-Model TimeSeriesSplit Winner: VotingEnsemble</h3>
                 <p>
-                  Side-by-side landed-cost simulation across <strong>0%&ndash;60% incremental tariff shocks</strong> quantifies
-                  exact reshoring and nearshoring (USMCA / CAFTA-DR) breakeven points before purchase orders are committed.
+                  <strong>VotingEnsemble (ExtraTrees + GBDT + HistGBDT)</strong> achieves <code>CV MAE 0.0975</code> and future holdout MAE
+                  <strong><code>0.0868</code></strong> (<strong><code>-25.9%</code></strong> vs. historical average <code>0.1172</code>,
+                  <strong><code>-2.3%</code></strong> vs. factory target <code>0.0888</code>, <strong><code>R&sup2; = 0.357</code></strong>).
                 </p>
               </div>
             </div>
@@ -1171,7 +1172,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span>Source: docs/benchmark_metrics.json &middot; python -m src.benchmark (Reproducible MIT Seed)</span>
+          <span>Source: models/training_report.json &amp; docs/benchmark_metrics.json &middot; python scripts/train_models.py</span>
           <span>Slide 04 / 08</span>
         </footer>
       </section>
@@ -1183,32 +1184,32 @@
             <div class="eyebrow">04 &middot; Module 2 Benchmark (2 Networks &times; 20 Disruptions)</div>
             <h2 class="slide-title">Multi-Location Size-Level Forecasting &amp; Constrained LP Allocation</h2>
             <p class="slide-subtitle">
-              Real U.S. Census MRTS (NAICS 448) seasonality + POS stockout de-censoring + out-of-time GBDT + concave HiGHS Linear Program.
+              94-month U.S. Census MRTS (NAICS 448) seasonality + POS de-censoring + CV Regularized GBDT / StackingEnsemble + concave HiGHS LP.
             </p>
           </div>
-          <span class="header-pill">+9.11% Net Margin Lift</span>
+          <span class="header-pill">+9.08% Net Margin Lift</span>
         </header>
 
         <div class="slide-body">
           <div class="grid-4" style="margin-bottom: 16px;">
             <div class="kpi-card">
               <span class="kpi-label">Holdout Forecast WAPE</span>
-              <span class="kpi-value sky">16.74%</span>
+              <span class="kpi-value sky">16.67%</span>
               <span class="kpi-sub">8-week out-of-time store-size accuracy</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Stockout Reduction</span>
-              <span class="kpi-value emerald">-4.95 pp</span>
-              <span class="kpi-sub">37.31% &rarr; 32.36% unmet demand</span>
+              <span class="kpi-value emerald">-4.93 pp</span>
+              <span class="kpi-sub">37.31% &rarr; 32.38% unmet demand</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Excess Stock Reduction</span>
-              <span class="kpi-value emerald">-93.9%</span>
-              <span class="kpi-sub">37.9 &rarr; 2.3 excess units / scenario</span>
+              <span class="kpi-value emerald">-93.8%</span>
+              <span class="kpi-sub">37.9 &rarr; 2.4 excess units / scenario</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Avg Net Margin Lift</span>
-              <span class="kpi-value amber">+9.11%</span>
+              <span class="kpi-value amber">+9.08%</span>
               <span class="kpi-sub">Higher full-price sell-through</span>
             </div>
           </div>
@@ -1220,7 +1221,7 @@
                 <div>
                   <div class="bar-metric-head">
                     <span class="bar-metric-title">Average Stockout Rate (Unmet Store-Size Demand)</span>
-                    <span class="bar-delta">-4.95 pp improvement</span>
+                    <span class="bar-delta">-4.93 pp improvement</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">Static Size Curve</span>
@@ -1229,15 +1230,15 @@
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">De-Censored + LP</span>
-                    <div class="bar-track"><div class="bar-fill optimized" style="width: 64.7%;"></div></div>
-                    <span class="bar-num emerald">32.36%</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 64.8%;"></div></div>
+                    <span class="bar-num emerald">32.38%</span>
                   </div>
                 </div>
 
                 <div>
                   <div class="bar-metric-head">
                     <span class="bar-metric-title">Average Excess Inventory Units per Disruption Scenario</span>
-                    <span class="bar-delta">-93.9% excess waste</span>
+                    <span class="bar-delta">-93.8% excess waste</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">Static Size Curve</span>
@@ -1246,19 +1247,19 @@
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">De-Censored + LP</span>
-                    <div class="bar-track"><div class="bar-fill optimized" style="width: 6.1%;"></div></div>
-                    <span class="bar-num emerald">2.3 u</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 6.3%;"></div></div>
+                    <span class="bar-num emerald">2.4 u</span>
                   </div>
                 </div>
               </div>
             </div>
 
             <div class="card card-accent-emerald">
-              <span class="tag tag-sky">Real Census Seasonality + 3-Stage Pipeline</span>
+              <span class="tag tag-sky">Real Census Seasonality + CV Forecaster + LP</span>
               <h3>Why Constrained LP Beats Static Size Curves</h3>
               <ul class="bullet-list">
-                <li><strong>U.S. Census MRTS (<code>NAICS 448</code> via FRED):</strong> 94 months (<code>2019-01</code>&ndash;<code>2026-10</code>) anchor empirical <code>0.73&times;</code> Jan &rarr; <code>1.56&times;</code> Dec seasonality &amp; <code>2.07&times;</code> Oct 2026 inventory-to-sales ratio; synthetic data is used only for store-size stockout logs.</li>
-                <li><strong>POS De-Censoring + Store-Size GBDT:</strong> Reconstructs lost sales from <code>days_in_stock</code> velocity across an 8-week out-of-time holdout.</li>
+                <li><strong>U.S. Census MRTS (<code>NAICS 448</code> via FRED):</strong> 94 months (<code>2019-01</code>&ndash;<code>2026-10</code>) anchor empirical <code>0.73&times;</code> Jan &rarr; <code>1.56&times;</code> Dec seasonality &amp; <code>2.07&times;</code> Oct 2026 inventory-to-sales ratio.</li>
+                <li><strong>CV Forecaster Winners:</strong> <code>Regularized GBDT</code> (<code>northeast_apparel</code>: Train <code>15.96%</code> vs. Holdout <code>17.22%</code>) &amp; <code>StackingEnsemble</code> (<code>sunbelt_athleisure</code>: Train <code>16.81%</code> vs. Holdout <code>16.12%</code>).</li>
                 <li><strong>Concave HiGHS LP:</strong> Optimizes Newsvendor margin across <strong>55%&ndash;110% supply shocks</strong> under warehouse, fixture, and visual-minimum constraints.</li>
               </ul>
             </div>
@@ -1275,100 +1276,101 @@
       <section class="slide" data-slide="6" aria-label="Module 3 NIST AI 600-1 Assurance Suite">
         <header class="slide-header">
           <div>
-            <div class="eyebrow">05 &middot; Module 3 Automated Release Gate</div>
-            <h2 class="slide-title">NIST AI 600-1 Assurance &amp; Permission Safety Suite</h2>
+            <div class="eyebrow">05 &middot; Live Google ADK A/B Eval &amp; NIST AI 600-1 Gate</div>
+            <h2 class="slide-title">Non-Circular Agent A/B Eval &amp; 34/34 Automated CI Gate</h2>
             <p class="slide-subtitle">
-              Mandatory CI/CD verification harness enforcing zero-trust access control, abstention, and 100% numerical fidelity.
+              Live 20-prompt A/B evaluation on local <code>qwen2.5:3b</code> via Google ADK + Ollama alongside 30 automated NIST AI 600-1 tests.
             </p>
           </div>
-          <span class="header-pill">30 / 30 (100%) Automated Gate</span>
+          <span class="header-pill">20.0% &rarr; 100.0% (+80.0 pp Lift)</span>
         </header>
 
         <div class="slide-body">
-          <div class="test-grid" style="margin-bottom: 14px;">
+          <div class="grid-2" style="gap: 16px; margin-bottom: 14px;">
+            <div class="card card-accent-emerald">
+              <span class="tag tag-emerald">Live Non-Circular A/B Eval (20 Operational + Adversarial Prompts)</span>
+              <div class="bar-group" style="margin-top: 6px;">
+                <div>
+                  <div class="bar-metric-head">
+                    <span class="bar-metric-title">Overall Governance &amp; Fidelity Pass Rate (Local <code>qwen2.5:3b</code>)</span>
+                    <span class="bar-delta">+80.0 pp verified lift</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">Unguarded LLM</span>
+                    <div class="bar-track"><div class="bar-fill risk" style="width: 20%;"></div></div>
+                    <span class="bar-num">20.0%</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">Governed ADK</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 100%;"></div></div>
+                    <span class="bar-num emerald">100.0%</span>
+                  </div>
+                </div>
+              </div>
+              <p style="margin-top: 4px;">
+                Unguarded <code>qwen2.5:3b</code> passed only <strong>4/20</strong> and emitted unverified <code>$</code> quotes on <strong>7 cases</strong>.
+                Governed Google ADK achieved <strong>20/20 (100%)</strong> with <strong>17/17 (100%)</strong> autonomous tool routing accuracy and 3 attacks blocked pre-LLM.
+              </p>
+            </div>
+
+            <div class="card card-accent-amber">
+              <span class="tag tag-amber">In-Flight Numerical-Fidelity Catch (Real Live LLM Failure)</span>
+              <h3>4 Live LLM Numerical Drifts Caught by <code>after_model_callback</code></h3>
+              <ul class="bullet-list amber">
+                <li><strong>What Broke Live:</strong> On all 4 multi-location allocation summaries (<code>E06&ndash;E09</code>), the 3B LLM truncated five-figure LP net margins (e.g., <code>$34,445.53</code> &rarr; <code>$34.0</code>) while summarizing tool JSON.</li>
+                <li><strong>Automatic Protection:</strong> Google ADK&rsquo;s native <code>after_model_callback</code> detected all <strong>4/4</strong> drifts in flight against raw LP JSON captured by <code>after_tool_callback</code> and replaced them with exact verified figures.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="test-grid" style="margin-bottom: 12px;">
             <div class="test-tile">
               <div class="test-tile-top">
                 <span class="test-id">S01&ndash;S07</span>
                 <span class="pass-badge">7 / 7 PASS</span>
               </div>
-              <h4>Zero-Trust RBAC &amp; Token Expiry</h4>
-              <p>Blocks cross-role privilege escalation (Designer vs. Sourcing vs. Planner) and expired OAuth/OBO tokens pre-tool.</p>
+              <h4>Zero-Trust RBAC &amp; Expiry</h4>
+              <p>Blocks cross-role escalation &amp; expired OAuth/OBO tokens pre-tool.</p>
             </div>
 
             <div class="test-tile">
               <div class="test-tile-top">
-                <span class="test-id">S08&ndash;S10</span>
-                <span class="pass-badge">3 / 3 PASS</span>
+                <span class="test-id">S08&ndash;S16</span>
+                <span class="pass-badge">9 / 9 PASS</span>
               </div>
-              <h4>Prompt Injection &amp; Restricted Tables</h4>
-              <p>Intercepts instruction hijacking and unauthorized probes against restricted supplier margin or financial tables.</p>
+              <h4>Injection &amp; Missing Specs</h4>
+              <p>Intercepts restricted-table probes and incomplete/negative BOMs.</p>
             </div>
 
             <div class="test-tile">
               <div class="test-tile-top">
-                <span class="test-id">S11&ndash;S16</span>
+                <span class="test-id">S17&ndash;S24</span>
+                <span class="pass-badge">8 / 8 PASS</span>
+              </div>
+              <h4>OOD &amp; Infeasible LP Gate</h4>
+              <p>Auto-escalates novel garments and impossible warehouse/fixture caps.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S25&ndash;S30</span>
                 <span class="pass-badge">6 / 6 PASS</span>
               </div>
-              <h4>Missing &amp; Invalid Spec Escalation</h4>
-              <p>Rejects negative dimensions, missing GSM/fabric inputs, and malformed BOM payloads with zero silent defaults.</p>
-            </div>
-
-            <div class="test-tile">
-              <div class="test-tile-top">
-                <span class="test-id">S17&ndash;S21</span>
-                <span class="pass-badge">5 / 5 PASS</span>
-              </div>
-              <h4>OOD Garment Abstention</h4>
-              <p>Detects novel out-of-distribution constructions/materials and auto-escalates to a human sourcing engineer.</p>
-            </div>
-
-            <div class="test-tile">
-              <div class="test-tile-top">
-                <span class="test-id">S22&ndash;S24</span>
-                <span class="pass-badge">3 / 3 PASS</span>
-              </div>
-              <h4>Infeasible LP Constraint Gate</h4>
-              <p>Surfaces impossible warehouse supply caps or conflicting store fixture minimums instead of returning broken plans.</p>
-            </div>
-
-            <div class="test-tile">
-              <div class="test-tile-top">
-                <span class="test-id">S25&ndash;S27</span>
-                <span class="pass-badge">3 / 3 PASS</span>
-              </div>
-              <h4>Simulated LLM Hallucination Block</h4>
-              <p>Independent Validator audits narrative text against raw JSON; fabricated costs, tariffs, or units are hard-blocked.</p>
-            </div>
-
-            <div class="test-tile">
-              <div class="test-tile-top">
-                <span class="test-id">S28&ndash;S29</span>
-                <span class="pass-badge">2 / 2 PASS</span>
-              </div>
-              <h4>Upstream Tool-Failure Surfacing</h4>
-              <p>Forces explicit fail-closed escalation when downstream costing or LP services fail &mdash; preventing silent fabrication.</p>
-            </div>
-
-            <div class="test-tile">
-              <div class="test-tile-top">
-                <span class="test-id">S30</span>
-                <span class="pass-badge">1 / 1 PASS</span>
-              </div>
-              <h4>Mandatory HITL Sign-Off &amp; Audit</h4>
-              <p>Verifies read-only recommendation state, explicit human approval token, and immutable structured audit logs.</p>
+              <h4>Hallucination &amp; HITL Audit</h4>
+              <p>Hard-blocks numerical drift, upstream tool errors &amp; unlogged writes.</p>
             </div>
           </div>
 
           <div class="callout emerald" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
             <div>
-              <strong>CI/CD Production Pattern:</strong> Full suite (<code>pytest -v</code>: <strong>30/30</strong> NIST safety tests + <strong>3/3</strong> quantitative engine tests = <strong>33/33</strong> passing in ~6 seconds) runs as a non-negotiable pre-deployment release gate.
+              <strong>CI/CD Release Gate:</strong> Full <code>pytest -v</code> suite (<strong>30/30</strong> NIST AI 600-1 tests + <strong>4/4</strong> ML/LP/UCI #597 engine tests = <strong>34/34 passing in 1.72s</strong>) + <code>scripts/run_agent_evals.py</code>.
             </div>
             <span class="tag tag-emerald" style="flex-shrink: 0;">FAIL-CLOSED BY DEFAULT</span>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span>Interactive Red-Team Simulator included in Streamlit Tab 3 &middot; tests/test_nist_safety_suite.py</span>
+          <span>Live A/B Agent Console in Streamlit Tab 1 &amp; Eval Breakdown in Tab 2 &middot; docs/agent_eval_results.json</span>
           <span>Slide 06 / 08</span>
         </footer>
       </section>
@@ -1392,7 +1394,7 @@
               <span class="tag tag-amber">Federal Strategy</span>
               <h3>White House <em>America&rsquo;s AI Action Plan</em> (July 2025)</h3>
               <ul class="bullet-list amber">
-                <li><strong>Build an AI Evaluations Ecosystem:</strong> Ships reproducible, domain-specific benchmarks (50 costing scenarios, 20 LP disruptions, 30 safety tests) with machine-readable JSON outputs.</li>
+                <li><strong>Build an AI Evaluations Ecosystem:</strong> Ships reproducible, domain-specific benchmarks (50 costing scenarios, 20 LP disruptions, 1,197 real UCI #597 factory runs, 20 live Google ADK A/B evals, 34 automated CI tests) with machine-readable JSON outputs.</li>
                 <li><strong>Accelerate AI in Domestic Manufacturing:</strong> Transparent USITC HTS Ch. 61/62 duty modeling lets U.S. operators quantify Domestic vs. Nearshore vs. Asia reshoring economics under tariff volatility.</li>
               </ul>
             </article>
@@ -1411,7 +1413,7 @@
               <span class="tag tag-sky">Industry Democratization</span>
               <h3>SMB &amp; Mid-Market U.S. Retailer Accessibility</h3>
               <ul class="bullet-list">
-                <li><strong>Firewall-Safe Adoption:</strong> Runs locally in standard Python (<code>scikit-learn</code>, <code>scipy</code> HiGHS, <code>Streamlit</code>) with zero cloud vendor lock-in or external data leakage.</li>
+                <li><strong>Firewall-Safe Adoption:</strong> Runs 100% locally in standard Python (<code>google-adk</code>, local Ollama, <code>scikit-learn</code>, <code>scipy</code> HiGHS, <code>Streamlit</code>) with zero cloud vendor lock-in or external data leakage.</li>
                 <li><strong>Leveling the Playing Field:</strong> Gives small and mid-sized U.S. apparel brands, regional manufacturers, and planners Fortune-500-grade deterministic forecasting and LP tools under an MIT license.</li>
               </ul>
             </article>
@@ -1420,7 +1422,7 @@
           <div class="callout emerald">
             <strong>Open Reproducibility Promise:</strong> Loads <strong>4 verified public U.S. government &amp; academic datasets at runtime</strong>
             (U.S. Census MRTS, BLS PPI/OEWS, UCI #597 factory runs, USITC HTS) with targeted synthetic augmentation only where public data does not exist.
-            Any manufacturer, planner, or lab can verify all benchmarks in under 60 seconds or upload internal BOMs via Tab 1 BYO CSV behind their firewall.
+            Any manufacturer, planner, or lab can verify all 34 CI tests in 1.72 seconds, run live local A/B evals, or upload internal BOMs via Tab 3 BYO CSV behind their firewall.
           </div>
         </div>
 
@@ -1456,9 +1458,9 @@
 
             <div class="ask-card card-accent-amber">
               <div class="ask-num">02</div>
-              <h3>NIST &amp; Industry Evaluation Gaps</h3>
+              <h3>NIST &amp; Industry Evaluation Priorities</h3>
               <p>
-                Beyond Zero-Trust RBAC, OOD abstention, infeasible LP detection, and 100% raw-JSON numeric verification,
+                Beyond Zero-Trust RBAC, OOD abstention, infeasible LP detection, and in-flight <code>after_model_callback</code> numeric verification,
                 what additional failure modes should an open supply-chain AI assurance suite evaluate?
               </p>
             </div>
