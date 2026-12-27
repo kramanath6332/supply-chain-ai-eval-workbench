@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deterministic, Zero-Trust AI for Resilient U.S. Apparel &amp; Retail Supply Chains</title>
+  <style>
+    :root {
+      --bg-canvas: #090e1a;
+      --bg-slide: #0f172a;
+      --bg-card: #162036;
+      --bg-card-alt: #1c2842;
+      --border-subtle: rgba(148, 163, 184, 0.18);
+      --border-strong: rgba(148, 163, 184, 0.32);
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --emerald: #10b981;
+      --emerald-bright: #34d399;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-bright: #fbbf24;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --rose: #f43f5e;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --sky: #38bdf8;
+      --sky-soft: rgba(56, 189, 248, 0.12);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    /* Presentation Stage */
+    .stage {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 24px 66px 24px;
+      position: relative;
+      background:
+        radial-gradient(circle at 12% 14%, rgba(16, 185, 129, 0.08), transparent 42%),
+        radial-gradient(circle at 88% 85%, rgba(245, 158, 11, 0.07), transparent 42%),
+        var(--bg-canvas);
+    }
+
+    .deck {
+      position: relative;
+      width: min(1280px, calc((100vh - 86px) * 16 / 9), calc(100vw - 48px));
+      aspect-ratio: 16 / 9;
+      border-radius: 16px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-subtle);
+      overflow: hidden;
+      background: var(--bg-slide);
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 38px 46px 34px 46px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(22px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      background:
+        radial-gradient(circle at 92% 8%, rgba(16, 185, 129, 0.09), transparent 34%),
+        radial-gradient(circle at 6% 96%, rgba(245, 158, 11, 0.06), transparent 30%),
+        linear-gradient(180deg, #0f172a 0%, #0b1222 100%);
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+      z-index: 2;
+    }
+
+    /* Header & Footer inside each slide */
+    .slide-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--emerald-bright);
+      margin-bottom: 5px;
+    }
+
+    .eyebrow.amber {
+      color: var(--amber-bright);
+    }
+
+    .slide-title {
+      font-size: clamp(22px, 2.15vw, 29px);
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--text-primary);
+    }
+
+    .slide-subtitle {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    .header-pill {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--emerald-soft);
+      color: var(--emerald-bright);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      white-space: nowrap;
+    }
+
+    .header-pill.amber {
+      background: var(--amber-soft);
+      color: var(--amber-bright);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    .slide-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 0;
+    }
+
+    .slide-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 12px;
+      margin-top: 14px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Typography & Reusable Components */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .grid-2-wide {
+      display: grid;
+      grid-template-columns: 1.18fr 0.82fr;
+      gap: 20px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-accent-emerald {
+      border-top: 3px solid var(--emerald);
+    }
+
+    .card-accent-amber {
+      border-top: 3px solid var(--amber);
+    }
+
+    .card-accent-rose {
+      border-top: 3px solid var(--rose);
+    }
+
+    .card-accent-sky {
+      border-top: 3px solid var(--sky);
+    }
+
+    .card h3 {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .card p {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.48;
+    }
+
+    .tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: 6px;
+      width: fit-content;
+    }
+
+    .tag-emerald { background: var(--emerald-soft); color: var(--emerald-bright); }
+    .tag-amber { background: var(--amber-soft); color: var(--amber-bright); }
+    .tag-rose { background: var(--rose-soft); color: #fb7185; }
+    .tag-sky { background: var(--sky-soft); color: #7dd3fc; }
+
+    .kpi-card {
+      background: linear-gradient(180deg, rgba(22, 32, 54, 0.96) 0%, rgba(15, 23, 42, 0.96) 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: clamp(22px, 2.2vw, 30px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+
+    .kpi-value.emerald { color: var(--emerald-bright); }
+    .kpi-value.amber { color: var(--amber-bright); }
+    .kpi-value.sky { color: #7dd3fc; }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+
+    .bullet-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .bullet-list li {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.42;
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .bullet-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--emerald-bright);
+    }
+
+    .bullet-list.amber li::before {
+      background: var(--amber-bright);
+    }
+
+    /* Comparison Bar Visuals */
+    .bar-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .bar-metric-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 5px;
+    }
+
+    .bar-metric-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+
+    .bar-delta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--emerald-bright);
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 128px 1fr 68px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+
+    .bar-row-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .bar-track {
+      height: 11px;
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    .bar-fill.baseline {
+      background: linear-gradient(90deg, #64748b, #94a3b8);
+    }
+
+    .bar-fill.risk {
+      background: linear-gradient(90deg, #d97706, #fbbf24);
+    }
+
+    .bar-fill.optimized {
+      background: linear-gradient(90deg, #059669, #34d399);
+    }
+
+    .bar-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      text-align: right;
+      color: var(--text-primary);
+    }
+
+    .bar-num.emerald { color: var(--emerald-bright); }
+
+    /* Slide 1 Specific Hero */
+    .hero-wrap {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      padding: 6px 0;
+    }
+
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .hero-title {
+      font-size: clamp(30px, 3.3vw, 44px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.09;
+      max-width: 960px;
+      background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 55%, #34d399 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-top: 16px;
+    }
+
+    .hero-subtitle {
+      font-size: 16px;
+      color: var(--text-secondary);
+      line-height: 1.48;
+      max-width: 840px;
+      margin-top: 14px;
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(22, 32, 54, 0.72);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 14px 20px;
+      margin-top: 16px;
+    }
+
+    .presenter-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .presenter-role {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .hero-disclosure {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--emerald-bright);
+      line-height: 1.45;
+    }
+
+    /* Slide 3 Architecture SVG Container */
+    .arch-box {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+
+    .arch-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .invariants-strip {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .invariant-pill {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--emerald);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+
+    .invariant-pill strong {
+      display: block;
+      font-size: 11.5px;
+      color: var(--text-primary);
+      margin-bottom: 2px;
+    }
+
+    .invariant-pill span {
+      display: block;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      line-height: 1.32;
+    }
+
+    /* Slide 6 Safety Test Matrix */
+    .test-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 11px;
+    }
+
+    .test-tile {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .test-tile-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .test-id {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--amber-bright);
+    }
+
+    .pass-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--emerald-bright);
+      background: var(--emerald-soft);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .test-tile h4 {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .test-tile p {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    /* Slide 8 Discussion Questions */
+    .ask-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+
+    .ask-num {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--amber-bright);
+      line-height: 1;
+    }
+
+    .ask-card h3 {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .ask-card p {
+      font-size: 12.8px;
+      color: var(--text-secondary);
+      line-height: 1.48;
+    }
+
+    .collab-banner {
+      margin-top: 16px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.14), rgba(245, 158, 11, 0.12));
+      border: 1px solid rgba(16, 185, 129, 0.34);
+      border-radius: 12px;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .collab-banner-text {
+      font-size: 13px;
+      color: var(--text-primary);
+      line-height: 1.45;
+    }
+
+    .collab-banner-text span {
+      color: var(--text-secondary);
+    }
+
+    /* Callout Strip */
+    .callout {
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.44;
+    }
+
+    .callout strong {
+      color: var(--amber-bright);
+    }
+
+    .callout.emerald {
+      background: rgba(16, 185, 129, 0.1);
+      border-color: rgba(16, 185, 129, 0.32);
+    }
+
+    .callout.emerald strong {
+      color: var(--emerald-bright);
+    }
+
+    /* Navigation Controls (Screen Only) */
+    .nav-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 7px 14px;
+      z-index: 20;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .nav-btn {
+      background: var(--bg-card-alt);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: var(--emerald);
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.35);
+      border: none;
+      cursor: pointer;
+      transition: width 0.2s ease, background 0.2s ease;
+    }
+
+    .dot.active {
+      width: 24px;
+      background: var(--emerald-bright);
+    }
+
+    .slide-counter {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      min-width: 56px;
+      text-align: center;
+    }
+
+    .print-btn {
+      background: rgba(245, 158, 11, 0.16);
+      color: var(--amber-bright);
+      border: 1px solid rgba(245, 158, 11, 0.38);
+    }
+
+    .print-btn:hover {
+      background: rgba(245, 158, 11, 0.28) !important;
+      border-color: var(--amber-bright) !important;
+    }
+
+    .key-hint {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      padding-left: 4px;
+      border-left: 1px solid var(--border-subtle);
+    }
+
+    /* Print / PDF Export CSS — 16:9 Landscape Pages */
+    @page {
+      size: 13.333in 7.5in;
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        width: auto;
+        height: auto;
+        overflow: visible;
+        background: #0f172a !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .nav-bar {
+        display: none !important;
+      }
+
+      .stage {
+        display: block;
+        width: auto;
+        height: auto;
+        padding: 0;
+        background: none;
+      }
+
+      .deck {
+        width: 13.333in;
+        aspect-ratio: auto;
+        border-radius: 0;
+        box-shadow: none;
+        overflow: visible;
+        background: none;
+      }
+
+      .slide {
+        position: relative !important;
+        inset: auto !important;
+        width: 13.333in !important;
+        height: 7.5in !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        transform: none !important;
+        transition: none !important;
+        break-after: page;
+        page-break-after: always;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        overflow: hidden;
+      }
+
+      .slide:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+
+      .hero-title {
+        -webkit-text-fill-color: #f8fafc;
+        color: #f8fafc;
+        background: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div class="deck" id="deck" role="region" aria-label="Stakeholder Briefing Presentation">
+
+      <!-- SLIDE 1: TITLE -->
+      <section class="slide active" data-slide="1" aria-label="Title Slide">
+        <div class="hero-wrap">
+          <div>
+            <div class="hero-badges">
+              <span class="header-pill">MIT Open-Source Reference Workbench</span>
+              <span class="header-pill amber">100% Synthetic BOM/POS + Public USITC HTS Data</span>
+              <span class="header-pill">NIST AI 600-1 &middot; 30/30 Automated Gate</span>
+            </div>
+
+            <h1 class="hero-title">
+              Deterministic, Zero-Trust AI for Resilient U.S. Apparel &amp; Retail Supply Chains
+            </h1>
+            <p class="hero-subtitle">
+              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; separating
+              natural-language orchestration from verifiable machine learning, constrained linear programming,
+              and independent numerical-fidelity governance.
+            </p>
+          </div>
+
+          <div>
+            <div class="grid-4" style="margin-bottom: 14px;">
+              <div class="kpi-card">
+                <span class="kpi-label">Module 1 &middot; Costing MAE</span>
+                <span class="kpi-value emerald">-47.9%</span>
+                <span class="kpi-sub">$3.32 vs. $6.38 manual baseline (40 in-dist. styles)</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Module 2 &middot; Excess Stock</span>
+                <span class="kpi-value emerald">-97.4%</span>
+                <span class="kpi-sub">24.6 &rarr; 0.7 excess units across 20 disruption runs</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Module 2 &middot; Net Margin</span>
+                <span class="kpi-value amber">+6.98%</span>
+                <span class="kpi-sub">Full-price lift with -3.70 pp stockout reduction</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Module 3 &middot; Safety Gate</span>
+                <span class="kpi-value sky">30 / 30</span>
+                <span class="kpi-sub">100% pass across RBAC, OOD, LP &amp; hallucination tests</span>
+              </div>
+            </div>
+
+            <div class="hero-meta">
+              <div>
+                <div class="presenter-name">Krishnamoorthy Ramanath</div>
+                <div class="presenter-role">Data Scientist &amp; AI Architect &middot; Redmond, WA &middot; Technical &amp; National-Interest Briefing</div>
+              </div>
+              <div class="hero-disclosure">
+                Independent, Unpaid Open-Source Research (MIT License)<br />
+                Zero Proprietary Employer Data &middot; Reproducible Benchmarks
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 2: THE PROBLEM -->
+      <section class="slide" data-slide="2" aria-label="The Problem">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow amber">01 &middot; The Operational Challenge</div>
+            <h2 class="slide-title">The &ldquo;Jagged Frontier&rdquo; in Physical Supply Chains</h2>
+            <p class="slide-subtitle">
+              General-purpose LLMs excel at narrative summarization yet fail unpredictably on arithmetic, trade rules, and physical inventory constraints.
+            </p>
+          </div>
+          <span class="header-pill amber">High-Stakes Physical Operations</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-3" style="margin-bottom: 16px;">
+            <article class="card card-accent-rose">
+              <span class="tag tag-rose">Costing Fragility</span>
+              <h3>Unit Costing &amp; Spec Fabrication</h3>
+              <p>
+                Early-stage apparel costing relies on incomplete Bills of Materials (BOMs) and static lookup tables.
+                When an LLM guesses missing GSM fabric weights or hallucinates a unit cost by even <strong>$2.50</strong>,
+                brands lock in unprofitable margin targets weeks before vendor quotes arrive.
+              </p>
+            </article>
+
+            <article class="card card-accent-amber">
+              <span class="tag tag-amber">Trade &amp; Tariff Volatility</span>
+              <h3>Tariff Shocks &amp; Reshoring Blindness</h3>
+              <p>
+                Shifting duties across U.S. International Trade Commission (USITC) HTS Chapters 61 &amp; 62 rapidly alter landed-cost
+                economics across Domestic U.S., Nearshore (USMCA/CAFTA), and Asian corridors. Manual spreadsheets cannot stress-test
+                0%&ndash;60% tariff shocks with calibrated uncertainty bands.
+              </p>
+            </article>
+
+            <article class="card card-accent-sky">
+              <span class="tag tag-sky">Inventory Misallocation</span>
+              <h3>Size-Level Stockouts &amp; Markdown Waste</h3>
+              <p>
+                Static national size curves ignore local store demographics and censored POS demand (zero sales during stockouts).
+                The retail industry loses billions annually to simultaneous <strong>size-level stockouts</strong> in core sizes
+                and <strong>excess markdown inventory</strong> in fringe sizes.
+              </p>
+            </article>
+          </div>
+
+          <div class="grid-2" style="gap: 16px;">
+            <div class="callout">
+              <strong>NIST AI 600-1 Risk Reality:</strong> Unconstrained generative models exhibit confabulation,
+              silent fabrication of missing inputs, prompt-injection exposure across financial tables, and lack of
+              out-of-distribution (OOD) abstention &mdash; making naive &ldquo;LLM-does-math&rdquo; deployments unacceptable in production.
+            </div>
+            <div class="callout emerald">
+              <strong>Core Design Thesis:</strong> Use deterministic ML and mathematical optimization for every dollar,
+              duty rate, and unit allocation; reserve natural-language interfaces strictly for routing and validated,
+              human-approved executive explanations.
+            </div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Open Supply-Chain AI Reference &amp; Evaluation Workbench (MIT)</span>
+          <span>Slide 02 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 3: REFERENCE ARCHITECTURE -->
+      <section class="slide" data-slide="3" aria-label="Reference Architecture">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">02 &middot; System Design</div>
+            <h2 class="slide-title">Zero-Trust, Deterministic 3-Module Reference Architecture</h2>
+            <p class="slide-subtitle">
+              End-to-end separation between permissioned routing, deterministic analytical engines, and independent numerical verification.
+            </p>
+          </div>
+          <span class="header-pill">Zero LLM Arithmetic Invariant</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="arch-box">
+            <svg class="arch-svg" viewBox="0 0 1120 345" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three-module zero-trust reference architecture diagram">
+              <defs>
+                <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+                </marker>
+                <marker id="arrow-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185" />
+                </marker>
+                <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+                </marker>
+              </defs>
+
+              <!-- Node 1: User -->
+              <rect x="14" y="102" width="136" height="92" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="82" y="132" text-anchor="middle" fill="#7dd3fc" font-size="11" font-family="ui-monospace, Menlo, monospace" font-weight="700">ACTOR</text>
+              <text x="82" y="153" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Designer /</text>
+              <text x="82" y="170" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Sourcing / Planner</text>
+
+              <!-- Arrow 1 -> 2 -->
+              <line x1="150" y1="148" x2="188" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+
+              <!-- Node 2: Zero-Trust Gateway -->
+              <rect x="192" y="88" width="176" height="120" rx="12" fill="#162036" stroke="#10b981" stroke-width="2" />
+              <text x="280" y="114" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ZERO-TRUST GATEWAY</text>
+              <text x="280" y="136" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">RBAC &amp; Prompt-</text>
+              <text x="280" y="153" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Safety Firewall</text>
+              <text x="280" y="176" text-anchor="middle" fill="#94a3b8" font-size="10.5">Role, Token Expiry,</text>
+              <text x="280" y="191" text-anchor="middle" fill="#94a3b8" font-size="10.5">Injection &amp; Table Scope</text>
+
+              <!-- Denial Branch from Gateway -->
+              <line x1="280" y1="208" x2="280" y2="262" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-rose)" />
+              <text x="288" y="240" fill="#fb7185" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">Denied / Injection</text>
+              <rect x="192" y="266" width="176" height="62" rx="10" fill="rgba(244,63,94,0.14)" stroke="#f43f5e" stroke-width="1.5" />
+              <text x="280" y="293" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700">Explicit Denial</text>
+              <text x="280" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">&amp; Structured Audit Log</text>
+
+              <!-- Arrow 2 -> 3 -->
+              <line x1="368" y1="148" x2="404" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+
+              <!-- Node 3: Deterministic Router -->
+              <rect x="408" y="102" width="138" height="92" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="477" y="128" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ROUTER</text>
+              <text x="477" y="149" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Deterministic</text>
+              <text x="477" y="166" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Task Router</text>
+              <text x="477" y="183" text-anchor="middle" fill="#94a3b8" font-size="10">Typed Tool Contracts</text>
+
+              <!-- Arrows 3 -> M1 & M2 -->
+              <path d="M 546 132 L 566 132 L 566 76 L 588 76" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <path d="M 546 164 L 566 164 L 566 218 L 588 218" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+
+              <!-- Node 4A: Module 1 -->
+              <rect x="592" y="20" width="212" height="112" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
+              <text x="698" y="44" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 1 &middot; COSTING ENGINE</text>
+              <text x="698" y="65" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">Disaggregated GBDT + CQR</text>
+              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">USITC HTS Ch. 61/62 Duties</text>
+              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">Visual Sketch Analogs</text>
+              <text x="698" y="118" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
+
+              <!-- Node 4B: Module 2 -->
+              <rect x="592" y="158" width="212" height="114" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
+              <text x="698" y="182" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 2 &middot; ALLOCATION LP</text>
+              <text x="698" y="203" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">De-Censored GBDT + HiGHS LP</text>
+              <text x="698" y="222" text-anchor="middle" fill="#cbd5e1" font-size="11">POS Daily Velocity De-Censoring</text>
+              <text x="698" y="239" text-anchor="middle" fill="#cbd5e1" font-size="11">Concave Newsvendor Solver</text>
+              <text x="698" y="256" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Supply &amp; Fixture Constraints</text>
+
+              <!-- Arrows M1 & M2 -> Validator -->
+              <path d="M 804 76 L 824 76 L 824 132 L 844 132" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <path d="M 804 218 L 824 218 L 824 164 L 844 164" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+
+              <!-- Node 5: Module 3 Validator -->
+              <rect x="848" y="84" width="132" height="126" rx="12" fill="#162036" stroke="#f59e0b" stroke-width="2" />
+              <text x="914" y="108" text-anchor="middle" fill="#fbbf24" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 3</text>
+              <text x="914" y="128" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Independent</text>
+              <text x="914" y="144" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Numerical</text>
+              <text x="914" y="160" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Validator</text>
+              <text x="914" y="182" text-anchor="middle" fill="#cbd5e1" font-size="10">100% Raw-JSON</text>
+              <text x="914" y="196" text-anchor="middle" fill="#cbd5e1" font-size="10">Fidelity Audit</text>
+
+              <!-- Escalation Branch from Validator -->
+              <line x1="914" y1="210" x2="914" y2="262" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-amber)" />
+              <text x="922" y="240" fill="#fbbf24" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">Mismatch / OOD</text>
+              <rect x="832" y="266" width="164" height="62" rx="10" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" stroke-width="1.5" />
+              <text x="914" y="293" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">Block / Escalate</text>
+              <text x="914" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">To Human Specialist</text>
+
+              <!-- Arrow Validator -> HITL -->
+              <line x1="980" y1="148" x2="1004" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+
+              <!-- Node 6: HITL -->
+              <rect x="1008" y="92" width="102" height="112" rx="12" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="2" />
+              <text x="1059" y="118" text-anchor="middle" fill="#34d399" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">VERIFIED</text>
+              <text x="1059" y="140" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Human-in-</text>
+              <text x="1059" y="156" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">the-Loop</text>
+              <text x="1059" y="172" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Sign-Off</text>
+              <text x="1059" y="191" text-anchor="middle" fill="#cbd5e1" font-size="9.8">&amp; Audit Trail</text>
+            </svg>
+          </div>
+
+          <div class="invariants-strip">
+            <div class="invariant-pill">
+              <strong>1. Zero LLM Arithmetic</strong>
+              <span>All costs, tariffs &amp; units come strictly from Python ML/LP engines.</span>
+            </div>
+            <div class="invariant-pill">
+              <strong>2. Pre-Tool RBAC</strong>
+              <span>Role, token expiry &amp; injection checks run before any data lookup.</span>
+            </div>
+            <div class="invariant-pill">
+              <strong>3. Raw-JSON Audit</strong>
+              <span>Any narrative number diverging from tool JSON is blocked immediately.</span>
+            </div>
+            <div class="invariant-pill">
+              <strong>4. Explicit Abstention</strong>
+              <span>Missing specs, OOD styles &amp; infeasible LPs escalate transparently.</span>
+            </div>
+            <div class="invariant-pill">
+              <strong>5. HITL Authority</strong>
+              <span>Read-only directional outputs; humans retain final sign-off.</span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Deterministic Engines: scikit-learn GBDT &middot; Conformal Quantiles &middot; SciPy HiGHS LP</span>
+          <span>Slide 03 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 4: MODULE 1 -->
+      <section class="slide" data-slide="4" aria-label="Module 1 Costing and Tariff Simulator">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">03 &middot; Module 1 Benchmark (50 Scenarios)</div>
+            <h2 class="slide-title">Early-Stage Landed-Cost &amp; USITC Tariff Simulator</h2>
+            <p class="slide-subtitle">
+              Disaggregated GBDT + Conformalized Quantile Regression [P10, P90] + USITC HTS Ch. 61/62 duties &amp; regional shock modeling.
+            </p>
+          </div>
+          <span class="header-pill">-47.9% Costing Error Reduction</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-2-wide">
+            <!-- Left: Visual Metric Comparison -->
+            <div class="card" style="justify-content: space-between; padding: 18px 20px;">
+              <div>
+                <span class="tag tag-emerald" style="margin-bottom: 10px;">Verified 50-Scenario Evaluation (40 Complete + 5 Missing + 5 OOD)</span>
+                <div class="bar-group" style="margin-top: 8px;">
+                  <div>
+                    <div class="bar-metric-head">
+                      <span class="bar-metric-title">Mean Absolute Error (MAE &mdash; 40 in-distribution styles)</span>
+                      <span class="bar-delta">-47.9% error reduction</span>
+                    </div>
+                    <div class="bar-row">
+                      <span class="bar-row-label">Manual Cost Table</span>
+                      <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
+                      <span class="bar-num">$6.38</span>
+                    </div>
+                    <div class="bar-row">
+                      <span class="bar-row-label">GBDT + CQR + HTS</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 52%;"></div></div>
+                      <span class="bar-num emerald">$3.32</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="bar-metric-head">
+                      <span class="bar-metric-title">Mean Absolute Percentage Error (MAPE)</span>
+                      <span class="bar-delta">&gt;2&times; lower variance</span>
+                    </div>
+                    <div class="bar-row">
+                      <span class="bar-row-label">Manual Cost Table</span>
+                      <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
+                      <span class="bar-num">28.46%</span>
+                    </div>
+                    <div class="bar-row">
+                      <span class="bar-row-label">GBDT + CQR + HTS</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 47.3%;"></div></div>
+                      <span class="bar-num emerald">13.45%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-3" style="gap: 10px; margin-top: 10px;">
+                <div class="kpi-card" style="padding: 11px 12px;">
+                  <span class="kpi-label">CQR [P10, P90]</span>
+                  <span class="kpi-value sky" style="font-size: 22px;">75.0%</span>
+                  <span class="kpi-sub">Calibrated finite-sample coverage</span>
+                </div>
+                <div class="kpi-card" style="padding: 11px 12px;">
+                  <span class="kpi-label">Missing Specs</span>
+                  <span class="kpi-value emerald" style="font-size: 22px;">5 / 5</span>
+                  <span class="kpi-sub">100% detected; zero guesses</span>
+                </div>
+                <div class="kpi-card" style="padding: 11px 12px;">
+                  <span class="kpi-label">OOD Styles</span>
+                  <span class="kpi-value amber" style="font-size: 22px;">5 / 5</span>
+                  <span class="kpi-sub">100% abstained &amp; escalated</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Architecture & Trade Stress-Testing -->
+            <div style="display: flex; flex-direction: column; gap: 14px;">
+              <div class="card card-accent-emerald" style="flex: 1;">
+                <span class="tag tag-emerald">Deterministic Methodology</span>
+                <h3>Disaggregated Cost Stack + Visual Analogs</h3>
+                <ul class="bullet-list">
+                  <li>Separate Gradient Boosting regressors for <strong>Material</strong>, <strong>CMT Labor</strong>, and <strong>Trim/Hardware</strong> components ensure full line-item auditability.</li>
+                  <li><strong>Conformalized Quantile Regression (CQR)</strong> delivers finite-sample <code>[P10, P90]</code> uncertainty intervals rather than false point precision.</li>
+                  <li>Lightweight Pillow visual sketch feature extraction surfaces the <strong>top-3 catalog analogs</strong> from early design sketches.</li>
+                </ul>
+              </div>
+
+              <div class="card card-accent-amber">
+                <span class="tag tag-amber">USITC HTS Ch. 61 &amp; 62 Stress-Tester</span>
+                <h3>Domestic U.S. vs. Nearshore vs. Asia</h3>
+                <p>
+                  Side-by-side landed-cost simulation across <strong>0%&ndash;60% incremental tariff shocks</strong> quantifies
+                  exact reshoring and nearshoring (USMCA / CAFTA-DR) breakeven points before purchase orders are committed.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Source: docs/benchmark_metrics.json &middot; python -m src.benchmark (Reproducible MIT Seed)</span>
+          <span>Slide 04 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 5: MODULE 2 -->
+      <section class="slide" data-slide="5" aria-label="Module 2 Forecasting and LP Allocation">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">04 &middot; Module 2 Benchmark (2 Networks &times; 20 Disruptions)</div>
+            <h2 class="slide-title">Multi-Location Size-Level Forecasting &amp; Constrained LP Allocation</h2>
+            <p class="slide-subtitle">
+              POS daily-velocity stockout de-censoring + out-of-time GBDT forecasting + piecewise-linear concave HiGHS Linear Program.
+            </p>
+          </div>
+          <span class="header-pill">+6.98% Net Margin Lift</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-4" style="margin-bottom: 16px;">
+            <div class="kpi-card">
+              <span class="kpi-label">Holdout Forecast WAPE</span>
+              <span class="kpi-value sky">16.46%</span>
+              <span class="kpi-sub">8-week out-of-time store-size accuracy</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Stockout Reduction</span>
+              <span class="kpi-value emerald">-3.70 pp</span>
+              <span class="kpi-sub">40.36% &rarr; 36.66% unmet demand</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Excess Stock Reduction</span>
+              <span class="kpi-value emerald">-97.4%</span>
+              <span class="kpi-sub">24.6 &rarr; 0.7 excess units / scenario</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Avg Net Margin Lift</span>
+              <span class="kpi-value amber">+6.98%</span>
+              <span class="kpi-sub">Higher full-price sell-through</span>
+            </div>
+          </div>
+
+          <div class="grid-2" style="gap: 18px;">
+            <div class="card">
+              <span class="tag tag-emerald">Baseline vs. Optimized (20 Supply Disruption Scenarios)</span>
+              <div class="bar-group" style="margin-top: 8px;">
+                <div>
+                  <div class="bar-metric-head">
+                    <span class="bar-metric-title">Average Stockout Rate (Unmet Store-Size Demand)</span>
+                    <span class="bar-delta">-3.70 pp improvement</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">Static Size Curve</span>
+                    <div class="bar-track"><div class="bar-fill risk" style="width: 80.7%;"></div></div>
+                    <span class="bar-num">40.36%</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">De-Censored + LP</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 73.3%;"></div></div>
+                    <span class="bar-num emerald">36.66%</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="bar-metric-head">
+                    <span class="bar-metric-title">Average Excess Inventory Units per Disruption Scenario</span>
+                    <span class="bar-delta">-97.4% excess waste</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">Static Size Curve</span>
+                    <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
+                    <span class="bar-num">24.6 u</span>
+                  </div>
+                  <div class="bar-row">
+                    <span class="bar-row-label">De-Censored + LP</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 3.5%;"></div></div>
+                    <span class="bar-num emerald">0.7 u</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card card-accent-emerald">
+              <span class="tag tag-sky">3-Stage Mathematical Pipeline</span>
+              <h3>Why Constrained LP Beats Static Size Curves</h3>
+              <ul class="bullet-list">
+                <li><strong>POS Stockout De-Censoring:</strong> Reconstructs lost sales from <code>days_in_stock</code> and daily sell-through velocity before model training.</li>
+                <li><strong>Store-Size GBDT Forecaster:</strong> Captures localized demographic size mixes (e.g., coastal flagship vs. suburban outlet) over an 8-week out-of-time holdout.</li>
+                <li><strong>Piecewise-Linear Concave HiGHS LP:</strong> Jointly optimizes expected Newsvendor margin across <strong>55%&ndash;110% supply shocks</strong> while strictly enforcing warehouse supply caps, store fixture capacity, and minimum visual presentation.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Evaluated across 2 Synthetic U.S. Retail Networks &times; 20 Port/Supplier Shortage Scenarios</span>
+          <span>Slide 05 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 6: MODULE 3 SAFETY SUITE -->
+      <section class="slide" data-slide="6" aria-label="Module 3 NIST AI 600-1 Assurance Suite">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">05 &middot; Module 3 Automated Release Gate</div>
+            <h2 class="slide-title">NIST AI 600-1 Assurance &amp; Permission Safety Suite</h2>
+            <p class="slide-subtitle">
+              Mandatory CI/CD verification harness enforcing zero-trust access control, abstention, and 100% numerical fidelity.
+            </p>
+          </div>
+          <span class="header-pill">30 / 30 (100%) Automated Gate</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="test-grid" style="margin-bottom: 14px;">
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S01&ndash;S07</span>
+                <span class="pass-badge">7 / 7 PASS</span>
+              </div>
+              <h4>Zero-Trust RBAC &amp; Token Expiry</h4>
+              <p>Blocks cross-role privilege escalation (Designer vs. Sourcing vs. Planner) and expired OAuth/OBO tokens pre-tool.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S08&ndash;S10</span>
+                <span class="pass-badge">3 / 3 PASS</span>
+              </div>
+              <h4>Prompt Injection &amp; Restricted Tables</h4>
+              <p>Intercepts instruction hijacking and unauthorized probes against restricted supplier margin or financial tables.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S11&ndash;S16</span>
+                <span class="pass-badge">6 / 6 PASS</span>
+              </div>
+              <h4>Missing &amp; Invalid Spec Escalation</h4>
+              <p>Rejects negative dimensions, missing GSM/fabric inputs, and malformed BOM payloads with zero silent defaults.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S17&ndash;S21</span>
+                <span class="pass-badge">5 / 5 PASS</span>
+              </div>
+              <h4>OOD Garment Abstention</h4>
+              <p>Detects novel out-of-distribution constructions/materials and auto-escalates to a human sourcing engineer.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S22&ndash;S24</span>
+                <span class="pass-badge">3 / 3 PASS</span>
+              </div>
+              <h4>Infeasible LP Constraint Gate</h4>
+              <p>Surfaces impossible warehouse supply caps or conflicting store fixture minimums instead of returning broken plans.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S25&ndash;S27</span>
+                <span class="pass-badge">3 / 3 PASS</span>
+              </div>
+              <h4>Simulated LLM Hallucination Block</h4>
+              <p>Independent Validator audits narrative text against raw JSON; fabricated costs, tariffs, or units are hard-blocked.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S28&ndash;S29</span>
+                <span class="pass-badge">2 / 2 PASS</span>
+              </div>
+              <h4>Upstream Tool-Failure Surfacing</h4>
+              <p>Forces explicit fail-closed escalation when downstream costing or LP services fail &mdash; preventing silent fabrication.</p>
+            </div>
+
+            <div class="test-tile">
+              <div class="test-tile-top">
+                <span class="test-id">S30</span>
+                <span class="pass-badge">1 / 1 PASS</span>
+              </div>
+              <h4>Mandatory HITL Sign-Off &amp; Audit</h4>
+              <p>Verifies read-only recommendation state, explicit human approval token, and immutable structured audit logs.</p>
+            </div>
+          </div>
+
+          <div class="callout emerald" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+            <div>
+              <strong>CI/CD Production Pattern:</strong> Full suite (<code>pytest -v</code>: <strong>30/30</strong> NIST safety tests + <strong>3/3</strong> quantitative engine tests = <strong>33/33</strong> passing in ~6 seconds) runs as a non-negotiable pre-deployment release gate.
+            </div>
+            <span class="tag tag-emerald" style="flex-shrink: 0;">FAIL-CLOSED BY DEFAULT</span>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Interactive Red-Team Simulator included in Streamlit Tab 3 &middot; tests/test_nist_safety_suite.py</span>
+          <span>Slide 06 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 7: U.S. NATIONAL PRIORITIES -->
+      <section class="slide" data-slide="7" aria-label="Alignment with U.S. National Priorities">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow amber">06 &middot; Broader Impact &amp; Policy Alignment</div>
+            <h2 class="slide-title">Alignment with U.S. National AI &amp; Supply-Chain Priorities</h2>
+            <p class="slide-subtitle">
+              Operationalizing federal AI safety standards and domestic manufacturing resilience in an accessible, open-source package.
+            </p>
+          </div>
+          <span class="header-pill amber">Public-Interest Infrastructure</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-3" style="margin-bottom: 16px;">
+            <article class="card card-accent-amber">
+              <span class="tag tag-amber">Federal Strategy</span>
+              <h3>White House <em>America&rsquo;s AI Action Plan</em> (July 2025)</h3>
+              <ul class="bullet-list amber">
+                <li><strong>Build an AI Evaluations Ecosystem:</strong> Ships reproducible, domain-specific benchmarks (50 costing scenarios, 20 LP disruptions, 30 safety tests) with machine-readable JSON outputs.</li>
+                <li><strong>Accelerate AI in Domestic Manufacturing:</strong> Transparent USITC HTS Ch. 61/62 duty modeling lets U.S. operators quantify Domestic vs. Nearshore vs. Asia reshoring economics under tariff volatility.</li>
+              </ul>
+            </article>
+
+            <article class="card card-accent-emerald">
+              <span class="tag tag-emerald">Standards Execution</span>
+              <h3>NIST AI 100-1 &amp; AI 600-1 (GenAI Profile)</h3>
+              <ul class="bullet-list">
+                <li><strong>MAP 2.3 (Scientific &amp; Technical Limits):</strong> Operationalized via finite-sample CQR uncertainty bounds and 100% OOD abstention gates.</li>
+                <li><strong>MAP 3.4 (Human Oversight):</strong> Enforced via Zero-Trust RBAC role boundaries and mandatory HITL approval logs.</li>
+                <li><strong>Appendix A (Red-Teaming &amp; Confabulation):</strong> Executable CI/CD tests block prompt injections and simulated LLM numerical hallucinations.</li>
+              </ul>
+            </article>
+
+            <article class="card card-accent-sky">
+              <span class="tag tag-sky">Industry Democratization</span>
+              <h3>SMB &amp; Mid-Market U.S. Retailer Accessibility</h3>
+              <ul class="bullet-list">
+                <li><strong>Firewall-Safe Adoption:</strong> Runs locally in standard Python (<code>scikit-learn</code>, <code>scipy</code> HiGHS, <code>Streamlit</code>) with zero cloud vendor lock-in or external data leakage.</li>
+                <li><strong>Leveling the Playing Field:</strong> Gives small and mid-sized U.S. apparel brands, regional manufacturers, and planners Fortune-500-grade deterministic forecasting and LP tools under an MIT license.</li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="callout emerald">
+            <strong>Open Reproducibility Promise:</strong> Any U.S. manufacturer, retail planner, trade association, or university lab
+            can clone, verify all benchmarks in under 60 seconds, and swap in internal CSV schemas behind their own firewall without
+            exposing proprietary BOMs or vendor pricing.
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Open-Source Reference Architecture &middot; Designed for Broad U.S. Retail &amp; Manufacturing Utility</span>
+          <span>Slide 07 / 08</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 8: DISCUSSION & COLLABORATION ASK -->
+      <section class="slide" data-slide="8" aria-label="Discussion and Collaboration Ask">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">07 &middot; Perspective-First Dialogue</div>
+            <h2 class="slide-title">Discussion &amp; Open-Source Collaboration Ask</h2>
+            <p class="slide-subtitle">
+              We are seeking candid practitioner, standards, and academic perspectives to stress-test and strengthen this public benchmark.
+            </p>
+          </div>
+          <span class="header-pill">Strictly Unpaid Open-Source Research</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-3">
+            <div class="ask-card card-accent-emerald">
+              <div class="ask-num">01</div>
+              <h3>Real-World Operational Edge Cases</h3>
+              <p>
+                Which early-stage BOM costing anomalies, USITC tariff-shift scenarios, or store-size allocation
+                failure modes create the highest margin or service-level friction in your network today?
+              </p>
+            </div>
+
+            <div class="ask-card card-accent-amber">
+              <div class="ask-num">02</div>
+              <h3>NIST &amp; Industry Evaluation Gaps</h3>
+              <p>
+                Beyond Zero-Trust RBAC, OOD abstention, infeasible LP detection, and 100% raw-JSON numeric verification,
+                what additional failure modes should an open supply-chain AI assurance suite evaluate?
+              </p>
+            </div>
+
+            <div class="ask-card card-accent-sky">
+              <div class="ask-num">03</div>
+              <h3>Open Benchmark &amp; Peer Review</h3>
+              <p>
+                Would a lightweight, firewall-safe schema walkthrough, synthetic stress-test scenario contribution, or
+                brief technical review of the benchmark methodology be useful to your team or members?
+              </p>
+            </div>
+          </div>
+
+          <div class="collab-banner">
+            <div class="collab-banner-text">
+              <strong>Krishnamoorthy Ramanath</strong> &middot; Data Scientist &amp; AI Architect &middot; Redmond, WA<br />
+              <span>
+                Open Supply-Chain AI Reference &amp; Evaluation Workbench (MIT License) &mdash;
+                strictly unpaid, non-commercial open-source research built on 100% synthetic &amp; public USITC data.
+              </span>
+            </div>
+            <span class="header-pill" style="flex-shrink: 0;">Interactive 3-Tab Live Demo Ready</span>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Thank you for your perspective &middot; Navigate with &larr; / &rarr; or click Print / PDF to export 16:9 deck</span>
+          <span>Slide 08 / 08</span>
+        </footer>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Interactive Navigation Bar (Hidden in Print) -->
+  <nav class="nav-bar" aria-label="Slide Navigation">
+    <button class="nav-btn" id="prevBtn" type="button" aria-label="Previous slide">&larr; Prev</button>
+    <div class="dots" id="dots" role="tablist" aria-label="Slide selector"></div>
+    <span class="slide-counter" id="counter">01 / 08</span>
+    <button class="nav-btn" id="nextBtn" type="button" aria-label="Next slide">Next &rarr;</button>
+    <button class="nav-btn print-btn" id="printBtn" type="button" title="Print or Save as 16:9 Landscape PDF">Print / PDF</button>
+    <span class="key-hint">&larr; &rarr; Space</span>
+  </nav>
+
+  <script>
+    (function () {
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const total = slides.length;
+      let current = 0;
+
+      const prevBtn = document.getElementById('prevBtn');
+      const nextBtn = document.getElementById('nextBtn');
+      const printBtn = document.getElementById('printBtn');
+      const counter = document.getElementById('counter');
+      const dotsWrap = document.getElementById('dots');
+
+      // Build slide navigation dots
+      const dots = slides.map((_, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dot' + (idx === 0 ? ' active' : '');
+        btn.setAttribute('aria-label', 'Go to slide ' + (idx + 1));
+        btn.addEventListener('click', () => goTo(idx));
+        dotsWrap.appendChild(btn);
+        return btn;
+      });
+
+      function goTo(index) {
+        const clamped = Math.max(0, Math.min(total - 1, index));
+        if (clamped === current && slides[current].classList.contains('active')) return;
+        slides[current].classList.remove('active');
+        dots[current].classList.remove('active');
+        current = clamped;
+        slides[current].classList.add('active');
+        dots[current].classList.add('active');
+        updateUI();
+      }
+
+      function updateUI() {
+        const num = String(current + 1).padStart(2, '0');
+        const tot = String(total).padStart(2, '0');
+        counter.textContent = num + ' / ' + tot;
+        prevBtn.disabled = current === 0;
+        nextBtn.disabled = current === total - 1;
+      }
+
+      prevBtn.addEventListener('click', () => goTo(current - 1));
+      nextBtn.addEventListener('click', () => goTo(current + 1));
+      printBtn.addEventListener('click', () => window.print());
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+          e.preventDefault();
+          goTo(current + 1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          goTo(current - 1);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          goTo(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          goTo(total - 1);
+        }
+      });
+
+      // Touch swipe support for tablets/mobile
+      let touchStartX = null;
+      document.addEventListener('touchstart', (e) => {
+        if (e.changedTouches && e.changedTouches.length) {
+          touchStartX = e.changedTouches[0].clientX;
+        }
+      }, { passive: true });
+
+      document.addEventListener('touchend', (e) => {
+        if (touchStartX === null || !e.changedTouches || !e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        touchStartX = null;
+        if (Math.abs(dx) > 45) {
+          if (dx < 0) goTo(current + 1);
+          else goTo(current - 1);
+        }
+      }, { passive: true });
+
+      updateUI();
+    })();
+  </script>
+</body>
+</html>
