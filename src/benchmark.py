@@ -17,6 +17,7 @@ from typing import Dict, List
 
 import numpy as np
 
+from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_garments import (
     MANUAL_CATEGORY_COST_TABLE_USD,
     generate_50_scenario_benchmark,
@@ -124,20 +125,33 @@ def run_all_benchmarks() -> Dict:
 
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "public_data_provenance": get_public_data_provenance_summary(),
         "module_1_costing_50_scenarios": m1_summary,
         "module_2_allocation_20_disruptions": m2_summary,
     }
 
 
 def write_markdown_report(results: Dict, out_dir: Path) -> None:
+    prov = results["public_data_provenance"]
     m1 = results["module_1_costing_50_scenarios"]
     m2 = results["module_2_allocation_20_disruptions"]
 
     md = f"""# Reproducible Benchmark Evaluation Report
 
 **Generated (UTC):** `{results['generated_at_utc']}`  
-**Data Disclosure:** 100% synthetic BOM and multi-location retail datasets combined with public USITC HTS apparel duty schedules (zero proprietary employer data).  
+**Data Provenance:** Hybrid **verified public U.S. government & academic datasets** (U.S. Census MRTS NAICS 448, BLS PPI/Import Price Indices & OEWS SOC 51-6031, UCI #597 Garment Factory Productivity, USITC HTS Chapters 61 & 62) paired with transparent synthetic augmentation **only** where no public dataset exists (factory-level trim BOM quotes & store-size stockout logs). Contains zero proprietary employer data.  
 **Alignment:** White House *America's AI Action Plan* (July 2025 — AI Evaluations Ecosystem) and NIST AI 100-1 & AI 600-1.
+
+---
+
+## 0. Verified Public Data Sources Loaded at Runtime
+
+| Dataset / Agency | Series / Identifier | Records Loaded | Role in Workbench |
+| :--- | :--- | :---: | :--- |
+| **U.S. Census Bureau MRTS** (via FRED) | `MRTSSM448USN`, `MRTSIM448USS` (NAICS 448 Clothing Stores) | `{prov['census_mrts_naics448']['records']}` months (`{prov['census_mrts_naics448']['window']}`) | Drives Module 2 empirical 52-week U.S. apparel seasonality & `2.07×` inventory-to-sales context |
+| **U.S. Bureau of Labor Statistics (BLS)** | `PCU31523152`, `WPU03`, `IR40000`, `IP61` + OEWS `SOC 51-6031` | `{prov['bls_apparel_indices']['records']}` months (`{prov['bls_apparel_indices']['window']}`) | Anchors Module 1 textile PPI inflation (`{prov['bls_apparel_indices']['textile_inflation_vs_2019']}×` vs 2019) & U.S. sewing wage (`${prov['bls_apparel_indices']['us_sewing_mean_wage_usd_hr']}/hr`) |
+| **UCI ML Repository #597** (CC BY 4.0) | Garment Factory Employee Productivity (`SMV`, efficiency) | `{prov['uci_garment_factory_597']['records']}` runs (`{prov['uci_garment_factory_597']['sewing_runs']}` sewing) | Calibrates Module 1 Cut-Make-Trim SMV quantiles (median `{prov['uci_garment_factory_597']['median_smv_minutes']} min`) & floor efficiency (`{prov['uci_garment_factory_597']['mean_sewing_efficiency']*100:.1f}%`) |
+| **USITC Harmonized Tariff Schedule** | HTS Chapters 61 & 62 (`6109`, `6104`, `6110`, `6201`, `6205`) | `{prov['usitc_hts_apparel']['categories_covered']}` apparel categories | Computes exact statutory MFN & regional tariff-shock landed duties |
 
 ---
 

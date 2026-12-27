@@ -1,11 +1,15 @@
-"""Synthetic multi-location, multi-size retail demand & disruption generator (Module 2).
+"""Hybrid Census-calibrated multi-location, multi-size retail demand generator (Module 2).
 
-Generates two distinct synthetic U.S. retail assortment/location networks
-('northeast_apparel' and 'sunbelt_athleisure') with:
-  - Store-specific demographic size profiles (causing static national size curves to fail)
-  - Weekly seasonal demand patterns grounded in U.S. Census retail seasonality shape
-  - Historical right-censored POS stockout weeks (observed_sales < true_unconstrained_demand)
-  - 20 multi-network disruption and supply-shortage evaluation scenarios
+Data Provenance:
+  - REAL PUBLIC DATA:
+      * 52-week U.S. apparel seasonal demand curve computed directly from real
+        U.S. Census Bureau Monthly Retail Trade Survey (NAICS 448 Clothing &
+        Accessories Stores, 2022–2025 via FRED `MRTSSM448USN`, 94 monthly obs).
+      * Macro retail inventory context from U.S. Census `MRTSIM448USS`.
+  - SYNTHETIC AUGMENTATION (ONLY WHERE NO PUBLIC DATASET EXISTS):
+      * Store-level demographic size curves (urban flagship vs. suburban mall vs.
+        regional outlet) and right-censored POS stockout telemetry (`days_in_stock`),
+        which retailers do not disclose publicly.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from data.public_data_loader import load_census_retail_calibration
 from src.schemas import AllocationRequestInput
 
 SIZES = ["XS", "S", "M", "L", "XL", "XXL"]
@@ -51,14 +56,15 @@ def generate_network_sales_history(
     n_weeks: int = 56,
     seed: int = 101,
 ) -> pd.DataFrame:
-    """Generate 56 weeks of synthetic store-size POS history with realistic stockout censoring."""
+    """Generate 56 weeks of Census-calibrated store-size POS history with realistic stockout censoring."""
     rng = np.random.default_rng(seed if network_name == "northeast_apparel" else seed + 77)
     stores = NETWORK_STORE_PROFILES[network_name]
+    census_weekly = load_census_retail_calibration().weekly_seasonal_index
     rows: List[Dict] = []
 
     for week in range(1, n_weeks + 1):
-        # Seasonal wave peaking in fall/holiday weeks (aligned with U.S. retail seasonality)
-        season_idx = 1.0 + 0.28 * math.sin(2.0 * math.pi * (week - 32) / 52.0)
+        # Real U.S. Census Bureau MRTS NAICS 448 empirical seasonality (52-week cycle)
+        season_idx = census_weekly[(week - 1) % 52]
         promo_flag = 1 if (week % 8 == 0 or week in (47, 48, 51)) else 0
         promo_lift = 1.24 if promo_flag else 1.0
 
@@ -93,6 +99,7 @@ def generate_network_sales_history(
                         "size_idx": k_idx,
                         "season_sin": round(math.sin(2.0 * math.pi * week / 52.0), 4),
                         "season_cos": round(math.cos(2.0 * math.pi * week / 52.0), 4),
+                        "census_seasonal_idx": round(float(season_idx), 4),
                         "promo_flag": promo_flag,
                         "on_hand_start": legacy_on_hand,
                         "observed_sales": observed_sales,

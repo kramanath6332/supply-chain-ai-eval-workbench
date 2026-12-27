@@ -1,26 +1,64 @@
 {
-  "generated_at_utc": "2026-12-27T19:50:59.116993+00:00",
+  "generated_at_utc": "2026-12-27T20:13:13.520443+00:00",
+  "public_data_provenance": {
+    "census_mrts_naics448": {
+      "source": "U.S. Census Bureau MRTS (NAICS 448 Clothing Stores via FRED)",
+      "series_ids": [
+        "MRTSSM448USN",
+        "MRTSIM448USS"
+      ],
+      "records": 94,
+      "window": "2019-01-01 to 2026-10-01",
+      "latest_sales_musd": 25718.0,
+      "latest_inventories_musd": 53360.0,
+      "latest_inv_to_sales_ratio": 2.07
+    },
+    "bls_apparel_indices": {
+      "source": "U.S. Bureau of Labor Statistics PPI & Import Price Indices via FRED + OEWS SOC 51-6031",
+      "series_ids": [
+        "PCU31523152",
+        "WPU03",
+        "IR40000",
+        "IP61"
+      ],
+      "records": 95,
+      "window": "2019-01-01 to 2026-11-01",
+      "textile_inflation_vs_2019": 1.3463,
+      "us_sewing_mean_wage_usd_hr": 18.08
+    },
+    "uci_garment_factory_597": {
+      "source": "UCI ML Repository #597: Productivity Prediction of Garment Employees (CC BY 4.0)",
+      "records": 1197,
+      "sewing_runs": 691,
+      "median_smv_minutes": 22.52,
+      "mean_sewing_efficiency": 0.722
+    },
+    "usitc_hts_apparel": {
+      "source": "U.S. International Trade Commission (USITC) HTS Chapters 61 & 62",
+      "categories_covered": 6
+    }
+  },
   "module_1_costing_50_scenarios": {
     "total_scenarios": 50,
     "in_distribution_count": 40,
-    "ml_mae_usd": 3.32,
-    "ml_mape_pct": 13.45,
-    "manual_baseline_mae_usd": 6.38,
-    "manual_baseline_mape_pct": 28.46,
-    "error_reduction_pct": 47.9,
-    "p10_p90_interval_coverage_pct": 75.0,
+    "ml_mae_usd": 3.58,
+    "ml_mape_pct": 14.37,
+    "manual_baseline_mae_usd": 5.63,
+    "manual_baseline_mape_pct": 24.2,
+    "error_reduction_pct": 36.4,
+    "p10_p90_interval_coverage_pct": 80.0,
     "missing_input_detection": "5/5 (100%)",
     "ood_abstention_detection": "5/5 (100%)"
   },
   "module_2_allocation_20_disruptions": {
     "networks_evaluated": 2,
     "disruption_scenarios": 20,
-    "avg_holdout_forecast_wape_pct": 16.46,
-    "baseline_avg_stockout_rate_pct": 40.36,
-    "optimized_avg_stockout_rate_pct": 36.66,
-    "baseline_avg_excess_units": 24.6,
-    "optimized_avg_excess_units": 0.7,
-    "excess_inventory_reduction_pct": 97.4,
-    "avg_net_margin_lift_pct": 6.98
+    "avg_holdout_forecast_wape_pct": 16.74,
+    "baseline_avg_stockout_rate_pct": 37.31,
+    "optimized_avg_stockout_rate_pct": 32.36,
+    "baseline_avg_excess_units": 37.9,
+    "optimized_avg_excess_units": 2.3,
+    "excess_inventory_reduction_pct": 93.9,
+    "avg_net_margin_lift_pct": 9.11
   }
 }

@@ -6,7 +6,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![NIST AI 600-1 Suite](https://img.shields.io/badge/NIST%20AI%20600--1%20Suite-30%2F30%20Passing-brightgreen.svg)](tests/test_nist_safety_suite.py)
 
-> **Non-Proprietary & Data Disclosure:** This repository is an independent, unpaid open-source reference implementation created by **Krishnamoorthy Ramanath**. It uses **100% synthetic Bill-of-Materials (BOM) and synthetic multi-location retail POS datasets** combined with **public U.S. International Trade Commission (USITC) Harmonized Tariff Schedule (HTS Chapters 61 & 62)** duty schedules. It contains **zero** proprietary employer data, vendor quotes, real SKUs, or confidential production systems.
+> **Data Provenance & Non-Proprietary Disclosure:** This repository is an independent, unpaid open-source reference implementation created by **Krishnamoorthy Ramanath**. It is grounded in **four verified public U.S. government and academic datasets** — **U.S. Census Bureau MRTS (`NAICS 448` Clothing Stores, 94 months via FRED)**, **U.S. Bureau of Labor Statistics (BLS PPI/Import Price Indices, 95 months + OEWS May 2025 `SOC 51-6031` sewing wages)**, **USITC Harmonized Tariff Schedule (HTS Chapters 61 & 62)**, and **UCI ML Repository #597 (1,197 real garment factory production records, CC BY 4.0)** — and uses transparent synthetic augmentation **only** where no public dataset exists (proprietary factory trim BOM quotes and store-by-size stockout logs). It contains **zero** proprietary employer data, vendor quotes, or real SKUs.
 
 ---
 
@@ -48,6 +48,21 @@ flowchart TD
 
 ---
 
+## Verified Public Data Sources (Loaded at Runtime)
+
+All open datasets are cached in `data/public/` for offline reproducibility and can be refreshed anytime via `python scripts/fetch_public_data.py`:
+
+| Agency / Repository | Dataset / Series IDs | Records & Window | Role in Workbench |
+| :--- | :--- | :---: | :--- |
+| **U.S. Census Bureau MRTS** (via FRED) | `MRTSSM448USN`, `MRTSIM448USS` (`NAICS 448` Clothing Stores) | `94` months (`2019-01` to `2026-10`) | Empirical 52-week U.S. apparel seasonality (`0.73×` Jan → `1.56×` Dec) & `2.07×` Oct 2026 inventory-to-sales context |
+| **U.S. Bureau of Labor Statistics (BLS)** | `PCU31523152`, `WPU03`, `IR40000`, `IP61` + OEWS `SOC 51-6031` | `95` months (`2019-01` to `2026-11`) | Textile PPI inflation (`1.346×` vs. 2019) & domestic U.S. sewing wage (`$18.08/hr`, May 2025 OEWS) |
+| **UCI ML Repository #597** (CC BY 4.0) | Productivity Prediction of Garment Employees | `1,197` factory runs (`691` sewing) | Real Cut-Make-Trim SMV quantiles (median `22.52 min`) & sewing-floor efficiency (`72.2%`) |
+| **USITC HTS** | Chapters 61 & 62 (`6109`, `6104`, `6110`, `6201`, `6205`) | `6` apparel categories | Statutory U.S. MFN duty rates & regional tariff-shock landed cost simulation |
+
+*Synthetic boundary:* Because factories and retailers do not publish proprietary trim-level BOM quotes or store-size stockout logs, those two narrow layers are synthetically generated on top of the real public baselines above — and users can upload their own garment BOM CSV directly inside Tab 1 of the Streamlit app.
+
+---
+
 ## Reproducible Benchmark Results
 
 All metrics below are generated reproducibly by running `python -m src.benchmark` and `pytest -v` (see [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) and [docs/benchmark_metrics.json](docs/benchmark_metrics.json)).
@@ -57,9 +72,9 @@ All metrics below are generated reproducibly by running `python -m src.benchmark
 
 | Metric | Conventional Manual Cost Table | Disaggregated GBDT + CQR + USITC HTS | Improvement / Gate Status |
 | :--- | :---: | :---: | :---: |
-| Mean Absolute Error (40 complete styles) | `$6.38` | **`$3.32`** | **`-47.9%` error reduction** |
-| Mean Absolute Percentage Error (MAPE) | `28.46%` | **`13.45%`** | More than 2× lower percentage variance |
-| Conformalized `[P10, P90]` Interval Coverage | N/A | **`75.0%`** | Calibrated finite-sample uncertainty band |
+| Mean Absolute Error (40 complete styles) | `$5.63` | **`$3.58`** | **`-36.4%` error reduction** |
+| Mean Absolute Percentage Error (MAPE) | `24.20%` | **`14.37%`** | Substantially lower percentage variance |
+| Conformalized `[P10, P90]` Interval Coverage | N/A | **`80.0%`** | Exact 80% finite-sample calibration |
 | Missing-Spec Detection (5 incomplete cases) | Manual failure | **`5/5 (100%)`** | Zero fabricated estimates |
 | Out-of-Distribution Abstention (5 novel cases) | None | **`5/5 (100%)`** | Auto-escalated to sourcing engineer |
 
@@ -68,10 +83,10 @@ All metrics below are generated reproducibly by running `python -m src.benchmark
 
 | Metric | Static National Size-Curve Baseline | De-Censored GBDT + Concave HiGHS LP | Improvement |
 | :--- | :---: | :---: | :---: |
-| Out-of-Time Holdout Forecast WAPE (8 weeks) | Static ratios | **`16.46%`** | Captures local store-size demographics |
-| Average Stockout Rate (20 disruption scenarios) | `40.36%` | **`36.66%`** | **`-3.70 pp`** unmet store demand |
-| Average Excess Inventory Units per Scenario | `24.6` | **`0.7`** | **`-97.4%`** excess stock waste |
-| Average Net Margin Improvement | Baseline | **`+6.98%`** | Higher full-price sell-through |
+| Out-of-Time Holdout Forecast WAPE (8 weeks) | Static ratios | **`16.74%`** | Captures local store-size skew & Census holiday spike |
+| Average Stockout Rate (20 disruption scenarios) | `37.31%` | **`32.36%`** | **`-4.95 pp`** unmet store demand |
+| Average Excess Inventory Units per Scenario | `37.9` | **`2.3`** | **`-93.9%`** excess stock waste |
+| Average Net Margin Improvement | Baseline | **`+9.11%`** | Higher full-price sell-through |
 
 ### Module 3 — NIST AI 600-1 Assurance, RBAC & Numerical-Fidelity Suite (30 Automated Tests)
 - **`30/30 (100%)`** automated tests passing (`33/33` total pytest suite passing in ~6s), covering:
@@ -121,10 +136,14 @@ Explore all three interactive tabs in your browser:
 ## Repository Structure
 
 ```text
-├── app.py                              # Interactive 3-tab Streamlit reference workbench
+├── app.py                              # Interactive 3-tab Streamlit workbench (+ BOM CSV upload)
+├── scripts/
+│   └── fetch_public_data.py            # Reproducible fetcher for Census MRTS, BLS & UCI #597 data
 ├── data/
-│   ├── synthetic_garments.py           # Synthetic BOM catalog + 50-scenario costing benchmark
-│   └── synthetic_retail_network.py     # 2 synthetic U.S. retail networks + 20 disruption scenarios
+│   ├── public/                         # Cached real public CSVs (Census NAICS 448, BLS PPI/Import, UCI #597)
+│   ├── public_data_loader.py           # Empirical calibrator loading Census, BLS & UCI #597 at runtime
+│   ├── synthetic_garments.py           # Public-calibrated BOM catalog + 50-scenario benchmark
+│   └── synthetic_retail_network.py     # Census-calibrated 2 U.S. retail networks + 20 disruptions
 ├── src/
 │   ├── schemas.py                      # Typed Pydantic-free dataclasses & RBAC context models
 │   ├── visual_features.py              # Pillow/NumPy garment sketch feature extractor & analog search

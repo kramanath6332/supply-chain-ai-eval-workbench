@@ -13,6 +13,10 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
+from data.public_data_loader import (
+    get_public_data_provenance_summary,
+    load_census_retail_calibration,
+)
 from data.synthetic_garments import (
     FABRIC_TYPES,
     GARMENT_CATEGORIES,
@@ -56,9 +60,25 @@ orch = load_orchestrator()
 
 st.title("Open Supply-Chain AI Reference & Evaluation Workbench")
 st.caption(
-    "100% Non-Proprietary · Public USITC HTS Duties & Synthetic Benchmarks · "
+    "100% Non-Proprietary · Grounded in Real Public U.S. Government & Academic Data "
+    "(U.S. Census MRTS, BLS PPI/OEWS, USITC HTS, UCI #597) · "
     "Aligned with America's AI Action Plan (July 2025) & NIST AI 100-1 / AI 600-1"
 )
+
+_prov = get_public_data_provenance_summary()
+_census_cal = load_census_retail_calibration()
+with st.expander("Verified Public Data Provenance & Synthetic Boundary (Click to Inspect)", expanded=False):
+    st.markdown(
+        f"""
+**Real Public Datasets Loaded at Runtime** (reproducible via `python scripts/fetch_public_data.py`):
+- **U.S. Census Bureau MRTS (`NAICS 448` Clothing Stores via FRED):** `{_prov['census_mrts_naics448']['records']}` monthly observations (`{_prov['census_mrts_naics448']['window']}`), latest U.S. monthly sales `${_prov['census_mrts_naics448']['latest_sales_musd']:,.0f}M`, inventories `${_prov['census_mrts_naics448']['latest_inventories_musd']:,.0f}M` (`{_prov['census_mrts_naics448']['latest_inv_to_sales_ratio']}×` inv-to-sales). Drives Module 2's real 52-week U.S. apparel seasonality (`0.73×` Jan trough → `1.56×` Dec holiday peak).
+- **U.S. Bureau of Labor Statistics (BLS PPI & Import Price Indices via FRED + OEWS May 2025):** `{_prov['bls_apparel_indices']['records']}` monthly observations (`{_prov['bls_apparel_indices']['window']}`), Textile PPI inflation `{_prov['bls_apparel_indices']['textile_inflation_vs_2019']}×` vs. 2019, and Sewing Machine Operator (`SOC 51-6031`) national mean wage `${_prov['bls_apparel_indices']['us_sewing_mean_wage_usd_hr']}/hr`.
+- **UCI Machine Learning Repository #597 (CC BY 4.0):** `{_prov['uci_garment_factory_597']['records']}` real garment factory production runs (`{_prov['uci_garment_factory_597']['sewing_runs']}` sewing lines, median SMV `{_prov['uci_garment_factory_597']['median_smv_minutes']} min`, mean efficiency `{_prov['uci_garment_factory_597']['mean_sewing_efficiency']*100:.1f}%`). Calibrates Module 1 Cut-Make-Trim labor minutes.
+- **USITC Harmonized Tariff Schedule (HTS Chapters 61 & 62):** Statutory MFN apparel duty schedules (`6109.10.00`, `6205.20.20`, `6110.30.30`, `6201.40.75`, `6104.63.20`).
+
+**Where Synthetic Augmentation Is Used (Transparent Disclosure):** Individual factory trim/fabric BOM quotes and store-level size stockout logs are proprietary and do not exist in public repositories. Those two narrow layers are synthetically generated on top of the real public macro, tariff, wage, SMV, and Census seasonal baselines — and external organizations can upload their own CSVs below.
+"""
+    )
 
 tab1, tab2, tab3 = st.tabs(
     [
@@ -154,14 +174,74 @@ with tab1:
                     st.write(f"- {a}")
                 st.json(p["visual_features"])
 
+    with st.expander("Bring Your Own Data: Upload Custom Garment BOM CSV (Batch Scoring)"):
+        sample_bom = pd.DataFrame(
+            [
+                {
+                    "style_id": "CUSTOM-01",
+                    "garment_category": "fleece_hoodie",
+                    "fabric_type": "recycled_poly_fleece",
+                    "fabric_gsm": 320.0,
+                    "seam_complexity_score": 3.0,
+                    "trim_count": 5,
+                    "size_grade_span": "standard_xs_xl",
+                    "order_volume_units": 12000,
+                    "construction_region": "tier1_asia",
+                    "tariff_shock_pct": 15.0,
+                    "sustainability_cert": True,
+                    "has_lining": False,
+                }
+            ]
+        )
+        st.download_button(
+            "Download Sample BOM CSV Template",
+            sample_bom.to_csv(index=False).encode("utf-8"),
+            file_name="sample_garment_bom_template.csv",
+            mime="text/csv",
+        )
+        bom_csv = st.file_uploader("Upload your own BOM CSV to score locally (never stored)", type=["csv"], key="bom_csv_upload")
+        if bom_csv is not None:
+            up_df = pd.read_csv(bom_csv)
+            scored_rows = []
+            for idx, r in up_df.head(50).iterrows():
+                row_spec = GarmentSpecInput(
+                    style_id=str(r.get("style_id", f"ROW-{idx+1}")),
+                    garment_category=None if pd.isna(r.get("garment_category")) else str(r.get("garment_category")),
+                    fabric_type=None if pd.isna(r.get("fabric_type")) else str(r.get("fabric_type")),
+                    fabric_gsm=None if pd.isna(r.get("fabric_gsm")) else float(r.get("fabric_gsm")),
+                    seam_complexity_score=None if pd.isna(r.get("seam_complexity_score")) else float(r.get("seam_complexity_score")),
+                    trim_count=None if pd.isna(r.get("trim_count")) else int(r.get("trim_count")),
+                    size_grade_span=None if pd.isna(r.get("size_grade_span")) else str(r.get("size_grade_span")),
+                    order_volume_units=None if pd.isna(r.get("order_volume_units")) else int(r.get("order_volume_units")),
+                    construction_region=None if pd.isna(r.get("construction_region")) else str(r.get("construction_region")),
+                    tariff_shock_pct=0.0 if pd.isna(r.get("tariff_shock_pct", 0.0)) else float(r.get("tariff_shock_pct", 0.0)),
+                    sustainability_cert=bool(r.get("sustainability_cert", False)),
+                    has_lining=bool(r.get("has_lining", False)),
+                )
+                r_resp = orch.handle_costing_request(designer_ctx, row_spec)
+                rp = r_resp.raw_tool_payload or {}
+                scored_rows.append(
+                    {
+                        "style_id": row_spec.style_id,
+                        "gate_status": r_resp.status.value,
+                        "point_estimate_usd": rp.get("point_estimate_usd"),
+                        "p10_usd": rp.get("lower_bound_p10_usd"),
+                        "p90_usd": rp.get("upper_bound_p90_usd"),
+                        "effective_tariff_pct": rp.get("effective_tariff_pct"),
+                        "domestic_us_usd": rp.get("domestic_us_comparison_usd"),
+                    }
+                )
+            st.dataframe(pd.DataFrame(scored_rows), use_container_width=True, hide_index=True)
+
 # ---------------------------------------------------------------------------
 # TAB 2: MODULE 2 — PRODUCT-SIZE FORECASTING & CONSTRAINED LP ALLOCATION
 # ---------------------------------------------------------------------------
 with tab2:
     st.subheader("Module 2: Multi-Location Product-Size Forecasting & Constrained LP Allocation")
     st.markdown(
-        "Couples stockout-de-censored Gradient Boosting forecasts with a **SciPy HiGHS Linear Program** "
-        "respecting warehouse supply caps, store fixture capacities, and minimum presentation constraints."
+        f"Couples stockout-de-censored Gradient Boosting forecasts (calibrated to **real U.S. Census Bureau MRTS NAICS 448** "
+        f"clothing retail seasonality: `{_census_cal.monthly_seasonal_index[1]:.2f}×` Jan trough → `{_census_cal.monthly_seasonal_index[12]:.2f}×` Dec peak; "
+        f"latest Oct 2026 U.S. inv-to-sales `{_census_cal.latest_inv_to_sales_ratio}×`) with a **piecewise-linear concave SciPy HiGHS Linear Program**."
     )
 
     c1, c2, c3 = st.columns(3)

@@ -97,7 +97,7 @@ class RetailAllocationEngine:
         test = test.merge(ss_stats, on=["store_id", "size"], how="left")
 
         cat_cols = ["store_id", "store_tier", "size"]
-        num_cols = ["season_sin", "season_cos", "promo_flag", "hist_store_size_mean"]
+        num_cols = ["season_sin", "season_cos", "census_seasonal_idx", "promo_flag", "hist_store_size_mean"]
 
         pipe = Pipeline(
             [

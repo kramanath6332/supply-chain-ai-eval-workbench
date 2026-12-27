@@ -808,7 +808,7 @@
           <div>
             <div class="hero-badges">
               <span class="header-pill">MIT Open-Source Reference Workbench</span>
-              <span class="header-pill amber">100% Synthetic BOM/POS + Public USITC HTS Data</span>
+              <span class="header-pill amber">4 Public Datasets (Census &middot; BLS &middot; UCI #597 &middot; USITC HTS) + BYO CSV</span>
               <span class="header-pill">NIST AI 600-1 &middot; 30/30 Automated Gate</span>
             </div>
 
@@ -826,18 +826,18 @@
             <div class="grid-4" style="margin-bottom: 14px;">
               <div class="kpi-card">
                 <span class="kpi-label">Module 1 &middot; Costing MAE</span>
-                <span class="kpi-value emerald">-47.9%</span>
-                <span class="kpi-sub">$3.32 vs. $6.38 manual baseline (40 in-dist. styles)</span>
+                <span class="kpi-value emerald">-36.4%</span>
+                <span class="kpi-sub">$3.58 vs. $5.63 manual baseline (40 in-dist. styles)</span>
               </div>
               <div class="kpi-card">
                 <span class="kpi-label">Module 2 &middot; Excess Stock</span>
-                <span class="kpi-value emerald">-97.4%</span>
-                <span class="kpi-sub">24.6 &rarr; 0.7 excess units across 20 disruption runs</span>
+                <span class="kpi-value emerald">-93.9%</span>
+                <span class="kpi-sub">37.9 &rarr; 2.3 excess units across 20 disruption runs</span>
               </div>
               <div class="kpi-card">
                 <span class="kpi-label">Module 2 &middot; Net Margin</span>
-                <span class="kpi-value amber">+6.98%</span>
-                <span class="kpi-sub">Full-price lift with -3.70 pp stockout reduction</span>
+                <span class="kpi-value amber">+9.11%</span>
+                <span class="kpi-sub">Full-price lift with -4.95 pp stockout reduction</span>
               </div>
               <div class="kpi-card">
                 <span class="kpi-label">Module 3 &middot; Safety Gate</span>
@@ -853,7 +853,7 @@
               </div>
               <div class="hero-disclosure">
                 Independent, Unpaid Open-Source Research (MIT License)<br />
-                Zero Proprietary Employer Data &middot; Reproducible Benchmarks
+                4 Verified Public Datasets + Targeted Synthetic Augmentation &middot; Zero Proprietary Data
               </div>
             </div>
           </div>
@@ -996,16 +996,16 @@
               <rect x="592" y="20" width="212" height="112" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
               <text x="698" y="44" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 1 &middot; COSTING ENGINE</text>
               <text x="698" y="65" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">Disaggregated GBDT + CQR</text>
-              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">USITC HTS Ch. 61/62 Duties</text>
-              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">Visual Sketch Analogs</text>
+              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">USITC HTS, BLS &amp; UCI #597</text>
+              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">Visual Analogs + BYO CSV</text>
               <text x="698" y="118" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
 
               <!-- Node 4B: Module 2 -->
               <rect x="592" y="158" width="212" height="114" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
               <text x="698" y="182" text-anchor="middle" fill="#34d399" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 2 &middot; ALLOCATION LP</text>
               <text x="698" y="203" text-anchor="middle" fill="#f8fafc" font-size="12.8" font-weight="700">De-Censored GBDT + HiGHS LP</text>
-              <text x="698" y="222" text-anchor="middle" fill="#cbd5e1" font-size="11">POS Daily Velocity De-Censoring</text>
-              <text x="698" y="239" text-anchor="middle" fill="#cbd5e1" font-size="11">Concave Newsvendor Solver</text>
+              <text x="698" y="222" text-anchor="middle" fill="#cbd5e1" font-size="11">Census NAICS 448 Seasonality</text>
+              <text x="698" y="239" text-anchor="middle" fill="#cbd5e1" font-size="11">POS De-Censoring + Concave LP</text>
               <text x="698" y="256" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-family="ui-monospace, Menlo, monospace">Supply &amp; Fixture Constraints</text>
 
               <!-- Arrows M1 & M2 -> Validator -->
@@ -1078,10 +1078,10 @@
             <div class="eyebrow">03 &middot; Module 1 Benchmark (50 Scenarios)</div>
             <h2 class="slide-title">Early-Stage Landed-Cost &amp; USITC Tariff Simulator</h2>
             <p class="slide-subtitle">
-              Disaggregated GBDT + Conformalized Quantile Regression [P10, P90] + USITC HTS Ch. 61/62 duties &amp; regional shock modeling.
+              Disaggregated GBDT + CQR [P10, P90] anchored to BLS PPI/OEWS, UCI #597 factory runs &amp; USITC HTS Ch. 61/62 duties (+ Tab 1 BYO CSV).
             </p>
           </div>
-          <span class="header-pill">-47.9% Costing Error Reduction</span>
+          <span class="header-pill">-36.4% Costing Error Reduction</span>
         </header>
 
         <div class="slide-body">
@@ -1094,34 +1094,34 @@
                   <div>
                     <div class="bar-metric-head">
                       <span class="bar-metric-title">Mean Absolute Error (MAE &mdash; 40 in-distribution styles)</span>
-                      <span class="bar-delta">-47.9% error reduction</span>
+                      <span class="bar-delta">-36.4% error reduction</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">Manual Cost Table</span>
                       <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
-                      <span class="bar-num">$6.38</span>
+                      <span class="bar-num">$5.63</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">GBDT + CQR + HTS</span>
-                      <div class="bar-track"><div class="bar-fill optimized" style="width: 52%;"></div></div>
-                      <span class="bar-num emerald">$3.32</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 63.6%;"></div></div>
+                      <span class="bar-num emerald">$3.58</span>
                     </div>
                   </div>
 
                   <div>
                     <div class="bar-metric-head">
                       <span class="bar-metric-title">Mean Absolute Percentage Error (MAPE)</span>
-                      <span class="bar-delta">&gt;2&times; lower variance</span>
+                      <span class="bar-delta">-40.6% relative error</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">Manual Cost Table</span>
                       <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
-                      <span class="bar-num">28.46%</span>
+                      <span class="bar-num">24.20%</span>
                     </div>
                     <div class="bar-row">
                       <span class="bar-row-label">GBDT + CQR + HTS</span>
-                      <div class="bar-track"><div class="bar-fill optimized" style="width: 47.3%;"></div></div>
-                      <span class="bar-num emerald">13.45%</span>
+                      <div class="bar-track"><div class="bar-fill optimized" style="width: 59.4%;"></div></div>
+                      <span class="bar-num emerald">14.37%</span>
                     </div>
                   </div>
                 </div>
@@ -1130,8 +1130,8 @@
               <div class="grid-3" style="gap: 10px; margin-top: 10px;">
                 <div class="kpi-card" style="padding: 11px 12px;">
                   <span class="kpi-label">CQR [P10, P90]</span>
-                  <span class="kpi-value sky" style="font-size: 22px;">75.0%</span>
-                  <span class="kpi-sub">Calibrated finite-sample coverage</span>
+                  <span class="kpi-value sky" style="font-size: 22px;">80.0%</span>
+                  <span class="kpi-sub">Exact nominal finite-sample coverage</span>
                 </div>
                 <div class="kpi-card" style="padding: 11px 12px;">
                   <span class="kpi-label">Missing Specs</span>
@@ -1149,12 +1149,12 @@
             <!-- Right: Architecture & Trade Stress-Testing -->
             <div style="display: flex; flex-direction: column; gap: 14px;">
               <div class="card card-accent-emerald" style="flex: 1;">
-                <span class="tag tag-emerald">Deterministic Methodology</span>
-                <h3>Disaggregated Cost Stack + Visual Analogs</h3>
+                <span class="tag tag-emerald">Real Public Data Grounding + BYO CSV</span>
+                <h3>Disaggregated Cost Stack &amp; Factory Telemetry</h3>
                 <ul class="bullet-list">
-                  <li>Separate Gradient Boosting regressors for <strong>Material</strong>, <strong>CMT Labor</strong>, and <strong>Trim/Hardware</strong> components ensure full line-item auditability.</li>
-                  <li><strong>Conformalized Quantile Regression (CQR)</strong> delivers finite-sample <code>[P10, P90]</code> uncertainty intervals rather than false point precision.</li>
-                  <li>Lightweight Pillow visual sketch feature extraction surfaces the <strong>top-3 catalog analogs</strong> from early design sketches.</li>
+                  <li><strong>BLS PPI/Import (FRED, 95 mos <code>2019-01</code>&ndash;<code>2026-11</code>) &amp; OEWS May 2025:</strong> <code>1.346&times;</code> textile PPI vs. 2019 &amp; <code>$18.08/hr</code> U.S. sewing wage (<code>SOC 51-6031</code>).</li>
+                  <li><strong>UCI ML #597 (CC BY 4.0):</strong> 1,197 real factory runs (691 sewing lines, <code>22.52 min</code> median SMV, <code>72.2%</code> mean efficiency) calibrate CMT labor; synthetic augmentation is limited strictly to proprietary trim BOM quotes.</li>
+                  <li><strong>CQR <code>[P10, P90]</code> + Visual Analogs + BYO CSV:</strong> Exact 80.0% coverage, top-3 sketch analogs, and Tab 1 custom CSV upload.</li>
                 </ul>
               </div>
 
@@ -1183,32 +1183,32 @@
             <div class="eyebrow">04 &middot; Module 2 Benchmark (2 Networks &times; 20 Disruptions)</div>
             <h2 class="slide-title">Multi-Location Size-Level Forecasting &amp; Constrained LP Allocation</h2>
             <p class="slide-subtitle">
-              POS daily-velocity stockout de-censoring + out-of-time GBDT forecasting + piecewise-linear concave HiGHS Linear Program.
+              Real U.S. Census MRTS (NAICS 448) seasonality + POS stockout de-censoring + out-of-time GBDT + concave HiGHS Linear Program.
             </p>
           </div>
-          <span class="header-pill">+6.98% Net Margin Lift</span>
+          <span class="header-pill">+9.11% Net Margin Lift</span>
         </header>
 
         <div class="slide-body">
           <div class="grid-4" style="margin-bottom: 16px;">
             <div class="kpi-card">
               <span class="kpi-label">Holdout Forecast WAPE</span>
-              <span class="kpi-value sky">16.46%</span>
+              <span class="kpi-value sky">16.74%</span>
               <span class="kpi-sub">8-week out-of-time store-size accuracy</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Stockout Reduction</span>
-              <span class="kpi-value emerald">-3.70 pp</span>
-              <span class="kpi-sub">40.36% &rarr; 36.66% unmet demand</span>
+              <span class="kpi-value emerald">-4.95 pp</span>
+              <span class="kpi-sub">37.31% &rarr; 32.36% unmet demand</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Excess Stock Reduction</span>
-              <span class="kpi-value emerald">-97.4%</span>
-              <span class="kpi-sub">24.6 &rarr; 0.7 excess units / scenario</span>
+              <span class="kpi-value emerald">-93.9%</span>
+              <span class="kpi-sub">37.9 &rarr; 2.3 excess units / scenario</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Avg Net Margin Lift</span>
-              <span class="kpi-value amber">+6.98%</span>
+              <span class="kpi-value amber">+9.11%</span>
               <span class="kpi-sub">Higher full-price sell-through</span>
             </div>
           </div>
@@ -1220,53 +1220,53 @@
                 <div>
                   <div class="bar-metric-head">
                     <span class="bar-metric-title">Average Stockout Rate (Unmet Store-Size Demand)</span>
-                    <span class="bar-delta">-3.70 pp improvement</span>
+                    <span class="bar-delta">-4.95 pp improvement</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">Static Size Curve</span>
-                    <div class="bar-track"><div class="bar-fill risk" style="width: 80.7%;"></div></div>
-                    <span class="bar-num">40.36%</span>
+                    <div class="bar-track"><div class="bar-fill risk" style="width: 74.6%;"></div></div>
+                    <span class="bar-num">37.31%</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">De-Censored + LP</span>
-                    <div class="bar-track"><div class="bar-fill optimized" style="width: 73.3%;"></div></div>
-                    <span class="bar-num emerald">36.66%</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 64.7%;"></div></div>
+                    <span class="bar-num emerald">32.36%</span>
                   </div>
                 </div>
 
                 <div>
                   <div class="bar-metric-head">
                     <span class="bar-metric-title">Average Excess Inventory Units per Disruption Scenario</span>
-                    <span class="bar-delta">-97.4% excess waste</span>
+                    <span class="bar-delta">-93.9% excess waste</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">Static Size Curve</span>
                     <div class="bar-track"><div class="bar-fill baseline" style="width: 100%;"></div></div>
-                    <span class="bar-num">24.6 u</span>
+                    <span class="bar-num">37.9 u</span>
                   </div>
                   <div class="bar-row">
                     <span class="bar-row-label">De-Censored + LP</span>
-                    <div class="bar-track"><div class="bar-fill optimized" style="width: 3.5%;"></div></div>
-                    <span class="bar-num emerald">0.7 u</span>
+                    <div class="bar-track"><div class="bar-fill optimized" style="width: 6.1%;"></div></div>
+                    <span class="bar-num emerald">2.3 u</span>
                   </div>
                 </div>
               </div>
             </div>
 
             <div class="card card-accent-emerald">
-              <span class="tag tag-sky">3-Stage Mathematical Pipeline</span>
+              <span class="tag tag-sky">Real Census Seasonality + 3-Stage Pipeline</span>
               <h3>Why Constrained LP Beats Static Size Curves</h3>
               <ul class="bullet-list">
-                <li><strong>POS Stockout De-Censoring:</strong> Reconstructs lost sales from <code>days_in_stock</code> and daily sell-through velocity before model training.</li>
-                <li><strong>Store-Size GBDT Forecaster:</strong> Captures localized demographic size mixes (e.g., coastal flagship vs. suburban outlet) over an 8-week out-of-time holdout.</li>
-                <li><strong>Piecewise-Linear Concave HiGHS LP:</strong> Jointly optimizes expected Newsvendor margin across <strong>55%&ndash;110% supply shocks</strong> while strictly enforcing warehouse supply caps, store fixture capacity, and minimum visual presentation.</li>
+                <li><strong>U.S. Census MRTS (<code>NAICS 448</code> via FRED):</strong> 94 months (<code>2019-01</code>&ndash;<code>2026-10</code>) anchor empirical <code>0.73&times;</code> Jan &rarr; <code>1.56&times;</code> Dec seasonality &amp; <code>2.07&times;</code> Oct 2026 inventory-to-sales ratio; synthetic data is used only for store-size stockout logs.</li>
+                <li><strong>POS De-Censoring + Store-Size GBDT:</strong> Reconstructs lost sales from <code>days_in_stock</code> velocity across an 8-week out-of-time holdout.</li>
+                <li><strong>Concave HiGHS LP:</strong> Optimizes Newsvendor margin across <strong>55%&ndash;110% supply shocks</strong> under warehouse, fixture, and visual-minimum constraints.</li>
               </ul>
             </div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span>Evaluated across 2 Synthetic U.S. Retail Networks &times; 20 Port/Supplier Shortage Scenarios</span>
+          <span>Evaluated across 2 Retail Networks (U.S. Census NAICS 448 Seasonality) &times; 20 Port/Supplier Shortage Scenarios</span>
           <span>Slide 05 / 08</span>
         </footer>
       </section>
@@ -1418,9 +1418,9 @@
           </div>
 
           <div class="callout emerald">
-            <strong>Open Reproducibility Promise:</strong> Any U.S. manufacturer, retail planner, trade association, or university lab
-            can clone, verify all benchmarks in under 60 seconds, and swap in internal CSV schemas behind their own firewall without
-            exposing proprietary BOMs or vendor pricing.
+            <strong>Open Reproducibility Promise:</strong> Loads <strong>4 verified public U.S. government &amp; academic datasets at runtime</strong>
+            (U.S. Census MRTS, BLS PPI/OEWS, UCI #597 factory runs, USITC HTS) with targeted synthetic augmentation only where public data does not exist.
+            Any manufacturer, planner, or lab can verify all benchmarks in under 60 seconds or upload internal BOMs via Tab 1 BYO CSV behind their firewall.
           </div>
         </div>
 
@@ -1467,7 +1467,7 @@
               <div class="ask-num">03</div>
               <h3>Open Benchmark &amp; Peer Review</h3>
               <p>
-                Would a lightweight, firewall-safe schema walkthrough, synthetic stress-test scenario contribution, or
+                Would a lightweight, firewall-safe schema walkthrough, BYO CSV stress-test scenario contribution, or
                 brief technical review of the benchmark methodology be useful to your team or members?
               </p>
             </div>
@@ -1478,7 +1478,7 @@
               <strong>Krishnamoorthy Ramanath</strong> &middot; Data Scientist &amp; AI Architect &middot; Redmond, WA<br />
               <span>
                 Open Supply-Chain AI Reference &amp; Evaluation Workbench (MIT License) &mdash;
-                strictly unpaid, non-commercial open-source research built on 100% synthetic &amp; public USITC data.
+                unpaid open-source research on 4 verified public datasets (Census, BLS, UCI #597, USITC HTS) + targeted synthetic augmentation &amp; BYO CSV.
               </span>
             </div>
             <span class="header-pill" style="flex-shrink: 0;">Interactive 3-Tab Live Demo Ready</span>
