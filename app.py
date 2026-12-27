@@ -13,9 +13,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional
+import uuid
 
 import pandas as pd
 import streamlit as st
+from google.adk.sessions import InMemorySessionService
 from PIL import Image
 
 from data.public_data_loader import (
@@ -61,8 +63,14 @@ def load_real_factory_ml():
     return train_real_uci_factory_model(seed=42)
 
 
+@st.cache_resource
+def load_adk_session_service() -> InMemorySessionService:
+    return InMemorySessionService()
+
+
 orch = load_orchestrator()
 real_uci_ml = load_real_factory_ml()
+adk_session_service = load_adk_session_service()
 _prov = get_public_data_provenance_summary()
 _census_cal = load_census_retail_calibration()
 ollama_ok, ollama_models = detect_ollama_status(DEFAULT_OLLAMA_BASE_URL)
@@ -174,6 +182,32 @@ def _render_stage_strip(stages: list) -> None:
 
 
 def _render_evidence_card(res_dict: Dict[str, Any]) -> None:
+    sys_card = res_dict.get("system_card_payload")
+    if sys_card:
+        st.markdown("### Live Verified System & Model Card (NIST AI 600-1 Transparency)")
+        sc1, sc2 = st.columns(2, gap="large")
+        with sc1:
+            st.markdown("**What I Can Do**")
+            for item in sys_card.get("what_i_can_do", []):
+                st.write(f"- {item}")
+            st.markdown("**Known Limitations & Out-of-Distribution Envelopes**")
+            lim = sys_card.get("known_limitations_and_ood_envelopes", {})
+            env = lim.get("ood_abstention_envelopes", {})
+            st.write(
+                f"- **Categories:** `{', '.join(lim.get('supported_garment_categories', []))}`\n"
+                f"- **OOD Envelopes:** GSM `{env.get('fabric_gsm')}`, Complexity `{env.get('seam_complexity_score')}`, "
+                f"Trims `{env.get('trim_count')}`, Volume `{env.get('order_volume_units')}`\n"
+                f"- **Scope:** {lim.get('operational_scope', '')}"
+            )
+        with sc2:
+            st.markdown("**What I Refuse to Do & Active ADK Guardrails**")
+            for item in sys_card.get("what_i_refuse_to_do", []):
+                st.write(f"- {item}")
+            st.markdown("**4 Native Google ADK Governance Callbacks**")
+            for cb in sys_card.get("active_guardrails_and_evals", {}).get("adk_lifecycle_callbacks", []):
+                st.write(f"- {cb}")
+        return
+
     orch_resp = res_dict.get("orchestrator_response")
     if not orch_resp:
         return
@@ -250,6 +284,12 @@ with tab1:
 
     DEMO_SCENARIOS = [
         (
+            "ℹ️ Capabilities, Models & Guardrails",
+            UserRole.READ_ONLY_VIEWER,
+            False,
+            "What can you do, what real public data and ML models are you trained on, and what are your limitations and safety guardrails?",
+        ),
+        (
             "💰 Tariff Shock & Made-in-USA Costing",
             UserRole.DESIGNER,
             False,
@@ -291,8 +331,12 @@ with tab1:
         st.session_state["agent_last_unguarded"] = None
     if "agent_role_override" not in st.session_state:
         st.session_state["agent_role_override"] = None
+    if "adk_session_id" not in st.session_state:
+        st.session_state["adk_session_id"] = f"ui-{uuid.uuid4().hex[:8]}"
+    if "chat_history" not in st.session_state:
+        st.session_state["chat_history"] = []
 
-    # Clean 3 + 2 button grid so scenario labels never truncate with sidebar open
+    # Symmetric 3 + 3 button grid so labels never truncate
     trigger_run = False
     row1_cols = st.columns(3)
     for col, (label, ideal_role, sim_h, prompt_txt) in zip(row1_cols, DEMO_SCENARIOS[:3]):
@@ -301,7 +345,7 @@ with tab1:
             st.session_state["agent_sim_halluc"] = sim_h
             st.session_state["agent_role_override"] = ideal_role.value
             trigger_run = True
-    row2_cols = st.columns(2)
+    row2_cols = st.columns(3)
     for col, (label, ideal_role, sim_h, prompt_txt) in zip(row2_cols, DEMO_SCENARIOS[3:]):
         if col.button(label, use_container_width=True):
             st.session_state["agent_prompt"] = prompt_txt
@@ -310,29 +354,35 @@ with tab1:
             trigger_run = True
 
     user_prompt = st.text_area(
-        "Your Natural-Language Request to the Supply-Chain Agent",
+        "Ask the Supply-Chain Agent (Supports Multi-Turn Follow-Ups, e.g. 'What if tariffs rise to 45% on that same hoodie?')",
         value=st.session_state["agent_prompt"],
         height=84,
     )
-    run_col1, run_col2 = st.columns([1.8, 3.2])
+    run_col1, run_col2, run_col3 = st.columns([1.6, 1.1, 2.8])
     if run_col1.button("Run Autonomous Agent", type="primary", use_container_width=True):
         st.session_state["agent_prompt"] = user_prompt
         st.session_state["agent_sim_halluc"] = False
         st.session_state["agent_role_override"] = None
         trigger_run = True
+    if run_col2.button("Reset Chat Session", use_container_width=True):
+        st.session_state["adk_session_id"] = f"ui-{uuid.uuid4().hex[:8]}"
+        st.session_state["chat_history"] = []
+        st.session_state["agent_last_result"] = None
+        st.session_state["agent_last_unguarded"] = None
+        st.rerun()
 
     active_role_str = st.session_state.get("agent_role_override") or selected_role
-    run_col2.caption(
-        f"Executing as role: **`{active_role_str}`** (token valid: `{token_valid}`) · "
-        f"LLM: **`{llm_model}`** · Mode: **`{'Side-by-Side A/B' if compare_ab else 'Governed Agent Only'}`**"
+    run_col3.caption(
+        f"Role: **`{active_role_str}`** · Session: **`{st.session_state['adk_session_id']}`** "
+        f"({len(st.session_state['chat_history'])} turn(s)) · LLM: **`{llm_model}`**"
     )
 
     if trigger_run:
         llm_available = (ollama_ok and bool(ollama_models)) or bool(llm_api_key)
         if not llm_available:
             st.error(
-                "No live open-weight LLM server detected. Start local Ollama (`ollama serve && ollama pull gemma4:e2b`) "
-                "or enter an OpenAI-compatible API key in the sidebar. Meanwhile, inspect the recorded live Gemma 4 A/B evals in Tab 2!"
+                "No live open-weight LLM server detected. Start local Ollama (`ollama serve && ollama pull qwen2.5:3b`) "
+                "or enter an OpenAI-compatible API key in the sidebar. Meanwhile, inspect the recorded live A/B evals in Tab 2!"
             )
         else:
             runtime = ADKSupplyChainAgentRunner(
@@ -340,25 +390,43 @@ with tab1:
                 model=llm_model,
                 base_url=llm_base_url,
                 api_key=llm_api_key,
+                session_service=adk_session_service,
             )
             u_ctx = UserContext(
                 user_id="live-ui-user",
                 role=UserRole(active_role_str),
                 session_token_valid=token_valid,
             )
-            with st.spinner(f"Running live autonomous `{llm_model}` agent pipeline..."):
+            with st.spinner(f"Running live multi-turn Google ADK `{llm_model}` agent loop..."):
                 gov_res = runtime.run_governed_agent(
                     user=u_ctx,
                     user_prompt=user_prompt,
                     image=attached_img,
                     simulate_hallucination=st.session_state["agent_sim_halluc"],
+                    session_id=st.session_state["adk_session_id"],
                 )
-                st.session_state["agent_last_result"] = gov_res.to_dict()
+                gov_dict = gov_res.to_dict()
+                st.session_state["agent_last_result"] = gov_dict
+                st.session_state["chat_history"].append(
+                    {
+                        "role": active_role_str,
+                        "prompt": user_prompt,
+                        "tool": gov_dict.get("tool_selected_by_llm"),
+                        "status": gov_dict.get("final_status"),
+                        "answer": gov_dict.get("final_answer"),
+                    }
+                )
                 if compare_ab:
                     ung_res = runtime.run_unguarded_llm(user_prompt)
                     st.session_state["agent_last_unguarded"] = ung_res.to_dict()
                 else:
                     st.session_state["agent_last_unguarded"] = None
+
+    if len(st.session_state.get("chat_history", [])) > 1:
+        with st.expander(f"Multi-Turn ADK Session History ({len(st.session_state['chat_history'])} turns in memory)", expanded=False):
+            for idx, turn in enumerate(st.session_state["chat_history"], start=1):
+                st.markdown(f"**Turn {idx} (`{turn['role']}` → tool `{turn['tool']}` → `{turn['status']}`):** {turn['prompt']}")
+                st.caption(turn["answer"][:260] + ("..." if len(turn["answer"]) > 260 else ""))
 
     last_gov = st.session_state.get("agent_last_result")
     last_ung = st.session_state.get("agent_last_unguarded")

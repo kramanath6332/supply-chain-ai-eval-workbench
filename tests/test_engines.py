@@ -84,3 +84,13 @@ def test_real_uci_garment_factory_ml_benchmark():
     assert summary.ml_mae < summary.target_baseline_mae
     assert summary.ml_r2 > 0.30
     assert len(summary.feature_importance) >= 5
+
+
+def test_live_agent_system_and_model_card_metadata():
+    from src.adk_agent import build_live_system_and_model_card
+
+    card = build_live_system_and_model_card()
+    assert len(card["what_i_can_do"]) >= 4
+    assert len(card["what_i_refuse_to_do"]) >= 4
+    assert "fabric_gsm" in card["known_limitations_and_ood_envelopes"]["ood_abstention_envelopes"]
+    assert len(card["active_guardrails_and_evals"]["adk_lifecycle_callbacks"]) == 4
