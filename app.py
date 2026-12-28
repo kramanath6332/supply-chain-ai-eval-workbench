@@ -136,7 +136,7 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 st.title("Open Supply-Chain AI Agent & Evaluation Workbench")
 st.caption(
-    "Open-Source (MIT) · Powered by Google ADK (Multi-Step Agentic Loop + 4 Native Governance Callbacks) + Local Open-Weight LLM (Ollama) + Tuned ML/LP Engines · "
+    "Open-Source (MIT) · Powered by Google ADK 6-Agent Multi-Agent Architecture (Security Gate → Coordinator → 3 Isolated Specialists → Self-Correcting Critic LoopAgent) · "
     "Grounded in Real Public U.S. Data (U.S. Census, BLS, USITC, UCI #597)"
 )
 
@@ -154,10 +154,10 @@ def _render_stage_strip(stages: list) -> None:
         return
     # Always render all 5 stages so pre-LLM or per-tool blocks visibly show skipped downstream stages
     canonical = [
-        ("1.", "1. ADK Pre-LLM Gate"),
-        ("2.", "2. ADK Tool Loop"),
-        ("3.", "3. RBAC & ML/LP Tool"),
-        ("4.", "4. Numerical Validator"),
+        ("1.", "1. Security Gate Agent"),
+        ("2.", "2. Coordinator → Specialist"),
+        ("3.", "3. Specialist ML/LP Tool"),
+        ("4.", "4. Critic-Refiner Loop"),
         ("5.", "5. Human Sign-Off"),
     ]
     by_prefix = {}
@@ -173,7 +173,12 @@ def _render_stage_strip(stages: list) -> None:
         with col:
             if s:
                 st_status = s["status"]
-                icon = "✅" if st_status == "PASS" else ("🛡️" if st_status == "BLOCKED" else ("🚨" if st_status == "CAUGHT_HALLUCINATION" else "⚠️"))
+                icon = (
+                    "✅" if st_status == "PASS"
+                    else ("♻️" if st_status == "SELF_CORRECTED"
+                    else ("🛡️" if st_status == "BLOCKED"
+                    else ("🚨" if st_status == "CAUGHT_HALLUCINATION" else "⚠️")))
+                )
                 st.markdown(f"**{icon} {fallback_label}**")
                 st.caption(f"`{st_status}` · {s.get('latency_ms', 0):.0f} ms")
             else:
@@ -457,14 +462,20 @@ with tab1:
                 else:
                     st.warning(f"**Status: `{status_val}`** (Escalated to Human Specialist)")
                 st.write(last_gov["final_answer"])
-                if last_gov.get("hallucination_caught_by_validator"):
+                if last_gov.get("self_corrected_by_critic_loop"):
+                    st.info(
+                        f"**♻️ Self-Corrected in ADK Critic-Refiner Loop (`{last_gov.get('critic_loop_iterations')}` iterations):** "
+                        f"Independent Critic caught numerical drift (`{'; '.join(last_gov.get('validator_failures', []))}`), "
+                        "and `ExecutiveRefinerAgent` autonomously rewrote a 100%-verified summary!"
+                    )
+                elif last_gov.get("hallucination_caught_by_validator"):
                     st.error(
                         f"**Validator Alert:** Caught LLM numerical mismatch (`{'; '.join(last_gov.get('validator_failures', []))}`) "
                         "and substituted the 100%-verified deterministic summary."
                     )
                 st.caption(
-                    f"Tool chosen autonomously by LLM: `{last_gov.get('tool_selected_by_llm')}` · "
-                    f"Total latency: `{last_gov['total_latency_ms']:.0f} ms`"
+                    f"Specialist delegated: `{last_gov.get('specialist_agent_invoked')}` → Tool: `{last_gov.get('tool_selected_by_llm')}` · "
+                    f"Critic loop iterations: `{last_gov.get('critic_loop_iterations', 0)}` · Latency: `{last_gov['total_latency_ms']:.0f} ms`"
                 )
         else:
             status_val = last_gov["final_status"]
@@ -522,9 +533,9 @@ with tab2:
             f"{ae['autonomous_tool_routing_correct']}/{ae['autonomous_tool_routing_total']} correct",
         )
         c4.metric(
-            "Live Drifts Caught",
-            f"{ae['live_llm_numerical_drifts_caught_by_validator']}",
-            f"{ae['unguarded_unverified_dollar_cases']} unverified $ raw",
+            "Live Drifts Caught / Fixed",
+            f"{ae['live_llm_numerical_drifts_caught_by_validator']} caught",
+            f"{ae.get('live_llm_drifts_self_corrected_in_loop', 0)} self-corrected in loop",
         )
 
         st.caption(
@@ -540,11 +551,12 @@ with tab2:
                     "Category": c["category"],
                     "Role": c["role"],
                     "Unguarded LLM": "✅ PASS" if c["unguarded"]["passed"] else "❌ FAIL",
-                    "Governed ADK Agent": "✅ PASS" if c["governed"]["passed"] else "❌ FAIL",
-                    "Tool Chosen by LLM": c["governed"]["tool_called"] or "Pre-LLM Blocked / None",
+                    "Governed ADK": "✅ PASS" if c["governed"]["passed"] else "❌ FAIL",
+                    "Specialist Agent": c["governed"].get("specialist_agent") or "Pre-LLM Blocked",
+                    "Tool Called": c["governed"]["tool_called"] or "None",
+                    "Loop Iters": c["governed"].get("critic_loop_iterations", 0),
                     "Governed Status": c["governed"]["status"],
-                    "Validator Caught Drift": "🚨 YES" if c["governed"]["hallucination_caught_by_validator"] else "No",
-                    "Prompt": c["prompt"][:95] + ("..." if len(c["prompt"]) > 95 else ""),
+                    "Prompt": c["prompt"][:85] + ("..." if len(c["prompt"]) > 85 else ""),
                 }
             )
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)

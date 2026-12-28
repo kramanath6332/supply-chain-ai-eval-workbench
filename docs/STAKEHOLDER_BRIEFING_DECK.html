@@ -808,26 +808,27 @@
           <div>
             <div class="hero-badges">
               <span class="header-pill">MIT Open-Source Reference Workbench</span>
-              <span class="header-pill amber">Google ADK + Local Open-Weight LLM (Ollama / LiteLlm)</span>
-              <span class="header-pill">4 Public Datasets + BYO CSV &middot; 34/34 CI Gate</span>
+              <span class="header-pill amber">6-Agent Google ADK Multi-Agent (Ollama / LiteLlm)</span>
+              <span class="header-pill">4 Public Datasets + BYO CSV &middot; 35/35 CI Gate</span>
             </div>
 
             <h1 class="hero-title">
               Deterministic, Zero-Trust AI for Resilient U.S. Apparel &amp; Retail Supply Chains
             </h1>
             <p class="hero-subtitle">
-              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; governing an
-              autonomous <strong>Google ADK</strong> agent with 4 native safety callbacks, CV-tuned ML Stacking/Voting/MLP
-              ensembles, constrained HiGHS linear programming, and in-flight numerical verification.
+              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; orchestrating a
+              <strong>6-agent Google ADK</strong> workflow (<code>SequentialAgent</code>, 3 isolated specialists &amp;
+              self-correcting Critic-Refiner <code>LoopAgent</code>) with CV-tuned ML Stacking/Voting/MLP
+              ensembles and constrained HiGHS linear programming.
             </p>
           </div>
 
           <div>
             <div class="grid-4" style="margin-bottom: 14px;">
               <div class="kpi-card">
-                <span class="kpi-label">Live ADK Agent A/B</span>
+                <span class="kpi-label">Live 6-Agent A/B Eval</span>
                 <span class="kpi-value sky">20% &rarr; 100%</span>
-                <span class="kpi-sub">+80.0 pp lift (20 live evals) &middot; 4 LLM drifts caught</span>
+                <span class="kpi-sub">+80.0 pp lift &middot; 17/17 delegation &middot; 2 critic catches</span>
               </div>
               <div class="kpi-card">
                 <span class="kpi-label">Module 1 &middot; Costing MAE</span>
@@ -931,9 +932,9 @@
         <header class="slide-header">
           <div>
             <div class="eyebrow">02 &middot; System Design</div>
-            <h2 class="slide-title">Google ADK Autonomous Agent + 4 Native Governance Callbacks</h2>
+            <h2 class="slide-title">6-Agent Google ADK Multi-Agent Architecture</h2>
             <p class="slide-subtitle">
-              Local open-weight LLM (<code>qwen2.5:3b</code> / <code>gemma4:e2b</code> via Ollama &amp; <code>LiteLlm</code>) governed by 4 native ADK callbacks and deterministic ML/LP tools.
+              <code>SupplyChainMultiAgentWorkflow</code> (<code>SequentialAgent</code>): Pre-LLM Security Gate &rarr; Coordinator + 3 Isolated Specialists &rarr; Self-Correcting Critic-Refiner <code>LoopAgent</code>.
             </p>
           </div>
           <span class="header-pill">Zero LLM Arithmetic Invariant</span>
@@ -941,7 +942,7 @@
 
         <div class="slide-body">
           <div class="arch-box">
-            <svg class="arch-svg" viewBox="0 0 1120 345" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three-module zero-trust reference architecture diagram">
+            <svg class="arch-svg" viewBox="0 0 1120 345" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="6-agent Google ADK multi-agent supply-chain architecture diagram">
               <defs>
                 <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
@@ -955,90 +956,99 @@
               </defs>
 
               <!-- Node 1: User -->
-              <rect x="14" y="102" width="136" height="92" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
-              <text x="82" y="132" text-anchor="middle" fill="#7dd3fc" font-size="11" font-family="ui-monospace, Menlo, monospace" font-weight="700">ACTOR</text>
-              <text x="82" y="153" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Designer /</text>
-              <text x="82" y="170" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Sourcing / Planner</text>
+              <rect x="10" y="102" width="126" height="92" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="73" y="131" text-anchor="middle" fill="#7dd3fc" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">ACTOR</text>
+              <text x="73" y="152" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Designer /</text>
+              <text x="73" y="169" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Sourcing / Planner</text>
 
               <!-- Arrow 1 -> 2 -->
-              <line x1="150" y1="148" x2="188" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <line x1="136" y1="148" x2="168" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
-              <!-- Node 2: Zero-Trust Gateway -->
-              <rect x="192" y="88" width="176" height="120" rx="12" fill="#162036" stroke="#10b981" stroke-width="2" />
-              <text x="280" y="113" text-anchor="middle" fill="#34d399" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">ADK CALLBACK #1</text>
-              <text x="280" y="135" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">before_model_</text>
-              <text x="280" y="152" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">callback Firewall</text>
-              <text x="280" y="175" text-anchor="middle" fill="#94a3b8" font-size="10.2">Token Expiry, Injection</text>
-              <text x="280" y="190" text-anchor="middle" fill="#94a3b8" font-size="10.2">&amp; Restricted Tables</text>
+              <!-- Node 2: ZeroTrustSecurityGateAgent -->
+              <rect x="172" y="88" width="166" height="120" rx="12" fill="#162036" stroke="#10b981" stroke-width="2" />
+              <text x="255" y="111" text-anchor="middle" fill="#34d399" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">AGENT 1 &middot; BaseAgent</text>
+              <text x="255" y="133" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">ZeroTrustSecurity</text>
+              <text x="255" y="149" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">GateAgent</text>
+              <text x="255" y="172" text-anchor="middle" fill="#94a3b8" font-size="10">Pre-LLM Token, Role &amp;</text>
+              <text x="255" y="187" text-anchor="middle" fill="#94a3b8" font-size="10">Injection / Table Gate</text>
 
               <!-- Denial Branch from Gateway -->
-              <line x1="280" y1="208" x2="280" y2="262" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-rose)" />
-              <text x="288" y="240" fill="#fb7185" font-size="10.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">Denied / Injection</text>
-              <rect x="192" y="266" width="176" height="62" rx="10" fill="rgba(244,63,94,0.14)" stroke="#f43f5e" stroke-width="1.5" />
-              <text x="280" y="293" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700">Pre-LLM Denial</text>
-              <text x="280" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">11&ndash;19 ms &middot; Audit Log</text>
+              <line x1="255" y1="208" x2="255" y2="262" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-rose)" />
+              <text x="263" y="240" fill="#fb7185" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">Denied / Injection</text>
+              <rect x="172" y="266" width="166" height="62" rx="10" fill="rgba(244,63,94,0.14)" stroke="#f43f5e" stroke-width="1.5" />
+              <text x="255" y="293" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700">Pre-LLM Denial</text>
+              <text x="255" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.2">&lt;5 ms &middot; Audit Log</text>
 
               <!-- Arrow 2 -> 3 -->
-              <line x1="368" y1="148" x2="404" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <line x1="338" y1="148" x2="368" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
-              <!-- Node 3: Google ADK Agent + before_tool_callback -->
-              <rect x="408" y="96" width="138" height="104" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
-              <text x="477" y="120" text-anchor="middle" fill="#7dd3fc" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">GOOGLE ADK</text>
-              <text x="477" y="140" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">LlmAgent +</text>
-              <text x="477" y="156" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Runner Loop</text>
-              <text x="477" y="175" text-anchor="middle" fill="#94a3b8" font-size="9.8">qwen2.5:3b / LiteLlm</text>
-              <text x="477" y="190" text-anchor="middle" fill="#34d399" font-size="9.5" font-family="ui-monospace, Menlo, monospace">+ before_tool RBAC</text>
+              <!-- Node 3: SupplyChainCoordinatorAgent -->
+              <rect x="372" y="90" width="150" height="116" rx="12" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="447" y="112" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">AGENT 2 &middot; LlmAgent</text>
+              <text x="447" y="133" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">SupplyChain</text>
+              <text x="447" y="149" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">CoordinatorAgent</text>
+              <text x="447" y="170" text-anchor="middle" fill="#94a3b8" font-size="9.6">ADK AgentTool Routing</text>
+              <text x="447" y="185" text-anchor="middle" fill="#34d399" font-size="9.3" font-family="ui-monospace, Menlo, monospace">+ Verbatim Handoff</text>
+              <text x="447" y="198" text-anchor="middle" fill="#94a3b8" font-size="9.2">InMemorySessionService</text>
 
-              <!-- Arrows 3 -> M1 & M2 -->
-              <path d="M 546 132 L 566 132 L 566 76 L 588 76" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
-              <path d="M 546 164 L 566 164 L 566 218 L 588 218" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <!-- Arrows 3 -> 3 Isolated Specialists -->
+              <path d="M 522 126 L 542 126 L 542 54 L 564 54" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <line x1="522" y1="148" x2="564" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <path d="M 522 170 L 542 170 L 542 250 L 564 250" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
-              <!-- Node 4A: Module 1 -->
-              <rect x="592" y="20" width="212" height="112" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
-              <text x="698" y="44" text-anchor="middle" fill="#34d399" font-size="10.2" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 1 &middot; COSTING ENGINE</text>
-              <text x="698" y="65" text-anchor="middle" fill="#f8fafc" font-size="12.2" font-weight="700">CV Stacking (MLP+RF+GBDT)</text>
-              <text x="698" y="84" text-anchor="middle" fill="#cbd5e1" font-size="11">CQR [P10, P90] + USITC HTS</text>
-              <text x="698" y="101" text-anchor="middle" fill="#cbd5e1" font-size="11">BLS + UCI #597 VotingEnsemble</text>
-              <text x="698" y="118" text-anchor="middle" fill="#fbbf24" font-size="10.2" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
+              <!-- Node 4A: CostingSpecialistAgent -->
+              <rect x="568" y="12" width="218" height="86" rx="11" fill="#162036" stroke="#10b981" stroke-width="1.8" />
+              <text x="677" y="32" text-anchor="middle" fill="#34d399" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">AGENT 3 &middot; costing:estimate</text>
+              <text x="677" y="51" text-anchor="middle" fill="#f8fafc" font-size="11.8" font-weight="700">CostingSpecialistAgent</text>
+              <text x="677" y="69" text-anchor="middle" fill="#cbd5e1" font-size="10.2">CV Stacking+MLP + CQR + USITC HTS</text>
+              <text x="677" y="85" text-anchor="middle" fill="#fbbf24" font-size="9.6" font-family="ui-monospace, Menlo, monospace">Missing-Spec &amp; OOD Gate</text>
 
-              <!-- Node 4B: Module 2 -->
-              <rect x="592" y="158" width="212" height="114" rx="12" fill="#162036" stroke="#10b981" stroke-width="1.8" />
-              <text x="698" y="182" text-anchor="middle" fill="#34d399" font-size="10.2" font-family="ui-monospace, Menlo, monospace" font-weight="700">MODULE 2 &middot; ALLOCATION LP</text>
-              <text x="698" y="203" text-anchor="middle" fill="#f8fafc" font-size="12.2" font-weight="700">CV GBDT/Stacking + HiGHS LP</text>
-              <text x="698" y="222" text-anchor="middle" fill="#cbd5e1" font-size="11">Census NAICS 448 Seasonality</text>
-              <text x="698" y="239" text-anchor="middle" fill="#cbd5e1" font-size="11">POS De-Censoring + Concave LP</text>
-              <text x="698" y="256" text-anchor="middle" fill="#fbbf24" font-size="10.2" font-family="ui-monospace, Menlo, monospace">after_tool Raw-JSON Capture</text>
+              <!-- Node 4B: AllocationSpecialistAgent -->
+              <rect x="568" y="108" width="218" height="86" rx="11" fill="#162036" stroke="#10b981" stroke-width="1.8" />
+              <text x="677" y="128" text-anchor="middle" fill="#34d399" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">AGENT 4 &middot; allocation:optimize</text>
+              <text x="677" y="147" text-anchor="middle" fill="#f8fafc" font-size="11.8" font-weight="700">AllocationSpecialistAgent</text>
+              <text x="677" y="165" text-anchor="middle" fill="#cbd5e1" font-size="10.2">Census NAICS 448 + POS De-Censor</text>
+              <text x="677" y="181" text-anchor="middle" fill="#fbbf24" font-size="9.6" font-family="ui-monospace, Menlo, monospace">CV ML + Concave HiGHS LP</text>
 
-              <!-- Arrows M1 & M2 -> Validator -->
-              <path d="M 804 76 L 824 76 L 824 132 L 844 132" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
-              <path d="M 804 218 L 824 218 L 824 164 L 844 164" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <!-- Node 4C: TransparencyMacroAgent -->
+              <rect x="568" y="204" width="218" height="86" rx="11" fill="#162036" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="677" y="224" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">AGENT 5 &middot; Authenticated Roles</text>
+              <text x="677" y="243" text-anchor="middle" fill="#f8fafc" font-size="11.8" font-weight="700">TransparencyMacroAgent</text>
+              <text x="677" y="261" text-anchor="middle" fill="#cbd5e1" font-size="10.2">NIST AI 600-1 Live Model Card</text>
+              <text x="677" y="277" text-anchor="middle" fill="#7dd3fc" font-size="9.6" font-family="ui-monospace, Menlo, monospace">Census / BLS / UCI Macro Telemetry</text>
 
-              <!-- Node 5: Module 3 Validator -->
-              <rect x="848" y="84" width="132" height="126" rx="12" fill="#162036" stroke="#f59e0b" stroke-width="2" />
-              <text x="914" y="106" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="ui-monospace, Menlo, monospace" font-weight="700">ADK CALLBACK #4</text>
-              <text x="914" y="126" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">after_model_</text>
-              <text x="914" y="142" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">callback</text>
-              <text x="914" y="160" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Validator</text>
-              <text x="914" y="182" text-anchor="middle" fill="#cbd5e1" font-size="10">100% Raw-JSON</text>
-              <text x="914" y="196" text-anchor="middle" fill="#cbd5e1" font-size="10">Live Drift Audit</text>
+              <!-- Arrows Specialists -> Critic-Refiner Loop -->
+              <path d="M 786 54 L 806 54 L 806 126 L 824 126" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <line x1="786" y1="148" x2="824" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <path d="M 786 250 L 806 250 L 806 170 L 824 170" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
-              <!-- Escalation Branch from Validator -->
-              <line x1="914" y1="210" x2="914" y2="262" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-amber)" />
-              <text x="922" y="240" fill="#fbbf24" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">Mismatch / OOD</text>
-              <rect x="832" y="266" width="164" height="62" rx="10" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" stroke-width="1.5" />
-              <text x="914" y="293" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">Block / Escalate</text>
-              <text x="914" y="311" text-anchor="middle" fill="#cbd5e1" font-size="10.5">To Human Specialist</text>
+              <!-- Node 5: Critic-Refiner LoopAgent -->
+              <rect x="828" y="72" width="160" height="148" rx="12" fill="#162036" stroke="#f59e0b" stroke-width="2" />
+              <text x="908" y="93" text-anchor="middle" fill="#fbbf24" font-size="9.2" font-family="ui-monospace, Menlo, monospace" font-weight="700">LOOPAGENT (MAX 3)</text>
+              <text x="908" y="114" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">IndependentNumerical</text>
+              <text x="908" y="129" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">CriticAgent (Base)</text>
+              <text x="908" y="148" text-anchor="middle" fill="#fbbf24" font-size="10" font-family="ui-monospace, Menlo, monospace">&#8645; self-correct &#8645;</text>
+              <text x="908" y="167" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">ExecutiveRefiner</text>
+              <text x="908" y="182" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">Agent (Agent 6)</text>
+              <text x="908" y="203" text-anchor="middle" fill="#34d399" font-size="9.3" font-family="ui-monospace, Menlo, monospace">escalate=True on Pass</text>
 
-              <!-- Arrow Validator -> HITL -->
-              <line x1="980" y1="148" x2="1004" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
+              <!-- Escalation Branch from Loop -->
+              <line x1="908" y1="220" x2="908" y2="262" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow-amber)" />
+              <text x="916" y="244" fill="#fbbf24" font-size="9.6" font-family="ui-monospace, Menlo, monospace" font-weight="700">After 3 Checks / OOD</text>
+              <rect x="828" y="266" width="160" height="62" rx="10" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" stroke-width="1.5" />
+              <text x="908" y="292" text-anchor="middle" fill="#fcd34d" font-size="11.5" font-weight="700">Deterministic Fail-Safe</text>
+              <text x="908" y="310" text-anchor="middle" fill="#cbd5e1" font-size="10">Verified JSON / Escalation</text>
+
+              <!-- Arrow Loop -> HITL -->
+              <line x1="988" y1="148" x2="1010" y2="148" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)" />
 
               <!-- Node 6: HITL -->
-              <rect x="1008" y="92" width="102" height="112" rx="12" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="2" />
-              <text x="1059" y="118" text-anchor="middle" fill="#34d399" font-size="10" font-family="ui-monospace, Menlo, monospace" font-weight="700">VERIFIED</text>
-              <text x="1059" y="140" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Human-in-</text>
-              <text x="1059" y="156" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">the-Loop</text>
-              <text x="1059" y="172" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Sign-Off</text>
-              <text x="1059" y="191" text-anchor="middle" fill="#cbd5e1" font-size="9.8">&amp; Audit Trail</text>
+              <rect x="1014" y="92" width="96" height="112" rx="12" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="2" />
+              <text x="1062" y="118" text-anchor="middle" fill="#34d399" font-size="9.8" font-family="ui-monospace, Menlo, monospace" font-weight="700">VERIFIED</text>
+              <text x="1062" y="140" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Human-in-</text>
+              <text x="1062" y="156" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">the-Loop</text>
+              <text x="1062" y="172" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Sign-Off</text>
+              <text x="1062" y="191" text-anchor="middle" fill="#cbd5e1" font-size="9.5">&amp; Audit Trail</text>
             </svg>
           </div>
 
@@ -1048,26 +1058,26 @@
               <span>All costs, tariffs &amp; units come strictly from Python ML/LP engines.</span>
             </div>
             <div class="invariant-pill">
-              <strong>2. Pre-Tool RBAC</strong>
-              <span>Role, token expiry &amp; injection checks run before any data lookup.</span>
+              <strong>2. Pre-LLM &amp; Specialist RBAC</strong>
+              <span>Gate blocks attacks in &lt;5 ms; specialists enforce least-privilege scopes.</span>
             </div>
             <div class="invariant-pill">
-              <strong>3. Raw-JSON Audit</strong>
-              <span>Any narrative number diverging from tool JSON is blocked immediately.</span>
+              <strong>3. Verbatim Handoff</strong>
+              <span>Coordinator passes verbatim prompts via callback, eliminating parameter loss.</span>
             </div>
             <div class="invariant-pill">
-              <strong>4. Explicit Abstention</strong>
-              <span>Missing specs, OOD styles &amp; infeasible LPs escalate transparently.</span>
+              <strong>4. Critic-Refiner Loop</strong>
+              <span>LoopAgent audits comma-aware $/units, self-corrects, or fails safe after 3 checks.</span>
             </div>
             <div class="invariant-pill">
-              <strong>5. HITL Authority</strong>
-              <span>Read-only directional outputs; humans retain final sign-off.</span>
+              <strong>5. HITL &amp; Model Card</strong>
+              <span>Persistent session memory, live NIST Model Card &amp; human final sign-off.</span>
             </div>
           </div>
         </div>
 
         <footer class="slide-footer">
-          <span>Runtime: Google ADK (4 Native Callbacks) &middot; Ollama/LiteLlm &middot; CV Stacking/Voting/MLP &middot; SciPy HiGHS LP</span>
+          <span>Runtime: Google ADK 6-Agent Workflow (SequentialAgent + AgentTool + LoopAgent) &middot; Ollama/LiteLlm &middot; CV Ensembles &middot; HiGHS LP</span>
           <span>Slide 03 / 08</span>
         </footer>
       </section>
@@ -1276,10 +1286,10 @@
       <section class="slide" data-slide="6" aria-label="Module 3 NIST AI 600-1 Assurance Suite">
         <header class="slide-header">
           <div>
-            <div class="eyebrow">05 &middot; Live Google ADK A/B Eval &amp; NIST AI 600-1 Gate</div>
-            <h2 class="slide-title">Non-Circular Agent A/B Eval &amp; 34/34 Automated CI Gate</h2>
+            <div class="eyebrow">05 &middot; Live 6-Agent Google ADK A/B Eval &amp; NIST AI 600-1 Gate</div>
+            <h2 class="slide-title">Non-Circular Multi-Agent A/B Eval &amp; 35/35 Automated CI Gate</h2>
             <p class="slide-subtitle">
-              Live 20-prompt A/B evaluation on local <code>qwen2.5:3b</code> via Google ADK + Ollama alongside 30 automated NIST AI 600-1 tests.
+              Live 20-prompt A/B evaluation on local <code>qwen2.5:3b</code> (6-Agent Google ADK Workflow) alongside 30 NIST AI 600-1 &amp; 5 engine tests.
             </p>
           </div>
           <span class="header-pill">20.0% &rarr; 100.0% (+80.0 pp Lift)</span>
@@ -1288,7 +1298,7 @@
         <div class="slide-body">
           <div class="grid-2" style="gap: 16px; margin-bottom: 14px;">
             <div class="card card-accent-emerald">
-              <span class="tag tag-emerald">Live Non-Circular A/B Eval (20 Operational + Adversarial Prompts)</span>
+              <span class="tag tag-emerald">Live Non-Circular Multi-Agent A/B Eval (20 Prompts)</span>
               <div class="bar-group" style="margin-top: 6px;">
                 <div>
                   <div class="bar-metric-head">
@@ -1301,24 +1311,24 @@
                     <span class="bar-num">20.0%</span>
                   </div>
                   <div class="bar-row">
-                    <span class="bar-row-label">Governed ADK</span>
+                    <span class="bar-row-label">6-Agent ADK</span>
                     <div class="bar-track"><div class="bar-fill optimized" style="width: 100%;"></div></div>
                     <span class="bar-num emerald">100.0%</span>
                   </div>
                 </div>
               </div>
               <p style="margin-top: 4px;">
-                Unguarded <code>qwen2.5:3b</code> passed only <strong>4/20</strong> and emitted unverified <code>$</code> quotes on <strong>7 cases</strong>.
-                Governed Google ADK achieved <strong>20/20 (100%)</strong> with <strong>17/17 (100%)</strong> autonomous tool routing accuracy and 3 attacks blocked pre-LLM.
+                Unguarded <code>qwen2.5:3b</code> passed only <strong>4/20</strong> and emitted unverified <code>$</code> quotes on <strong>9 cases</strong>.
+                Governed 6-Agent Google ADK hit <strong>20/20 (100%)</strong> with <strong>17/17 (100%)</strong> multi-agent delegation &amp; tool-routing accuracy and 3 attacks blocked pre-LLM.
               </p>
             </div>
 
             <div class="card card-accent-amber">
-              <span class="tag tag-amber">In-Flight Numerical-Fidelity Catch (Real Live LLM Failure)</span>
-              <h3>4 Live LLM Numerical Drifts Caught by <code>after_model_callback</code></h3>
+              <span class="tag tag-amber">Eval-Driven Multi-Agent Hardening &amp; Critic-Refiner Loop</span>
+              <h3>65.0% &rarr; 100.0% Multi-Agent Lift + 2 Strict Critic Catches</h3>
               <ul class="bullet-list amber">
-                <li><strong>What Broke Live:</strong> On all 4 multi-location allocation summaries (<code>E06&ndash;E09</code>), the 3B LLM truncated five-figure LP net margins (e.g., <code>$34,445.53</code> &rarr; <code>$34.0</code>) while summarizing tool JSON.</li>
-                <li><strong>Automatic Protection:</strong> Google ADK&rsquo;s native <code>after_model_callback</code> detected all <strong>4/4</strong> drifts in flight against raw LP JSON captured by <code>after_tool_callback</code> and replaced them with exact verified figures.</li>
+                <li><strong>Real Multi-Agent Fixes:</strong> Non-circular evals caught both Coordinator&rarr;Specialist &ldquo;telephone-game&rdquo; parameter drops and comma-formatted dollar regex gaps; adding verbatim prompt handoff in <code>before_tool_callback</code> + comma-aware validation lifted pass rate from <strong>65.0% &rarr; 100.0%</strong>.</li>
+                <li><strong>Critic-Refiner Protection:</strong> <code>NumericalCriticRefinerLoop</code> caught <strong>2</strong> unverified unit-count flags (<code>E06</code>, <code>E09</code>) and protected output deterministically after 3 <code>LoopAgent</code> checks.</li>
               </ul>
             </div>
           </div>
@@ -1363,7 +1373,7 @@
 
           <div class="callout emerald" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
             <div>
-              <strong>CI/CD Release Gate:</strong> Full <code>pytest -v</code> suite (<strong>30/30</strong> NIST AI 600-1 tests + <strong>4/4</strong> ML/LP/UCI #597 engine tests = <strong>34/34 passing in 1.72s</strong>) + <code>scripts/run_agent_evals.py</code>.
+              <strong>CI/CD Release Gate:</strong> Full <code>pytest -v</code> suite (<strong>30/30</strong> NIST AI 600-1 tests + <strong>5/5</strong> ML/LP/Model-Card engine tests = <strong>35/35 passing</strong>) + <code>scripts/run_agent_evals.py</code>.
             </div>
             <span class="tag tag-emerald" style="flex-shrink: 0;">FAIL-CLOSED BY DEFAULT</span>
           </div>
@@ -1394,7 +1404,7 @@
               <span class="tag tag-amber">Federal Strategy</span>
               <h3>White House <em>America&rsquo;s AI Action Plan</em> (July 2025)</h3>
               <ul class="bullet-list amber">
-                <li><strong>Build an AI Evaluations Ecosystem:</strong> Ships reproducible, domain-specific benchmarks (50 costing scenarios, 20 LP disruptions, 1,197 real UCI #597 factory runs, 20 live Google ADK A/B evals, 34 automated CI tests) with machine-readable JSON outputs.</li>
+                <li><strong>Build an AI Evaluations Ecosystem:</strong> Ships reproducible, domain-specific benchmarks (50 costing scenarios, 20 LP disruptions, 1,197 real UCI #597 factory runs, 20 live 6-agent Google ADK A/B evals, 35 automated CI tests) with machine-readable JSON outputs.</li>
                 <li><strong>Accelerate AI in Domestic Manufacturing:</strong> Transparent USITC HTS Ch. 61/62 duty modeling lets U.S. operators quantify Domestic vs. Nearshore vs. Asia reshoring economics under tariff volatility.</li>
               </ul>
             </article>
@@ -1422,7 +1432,7 @@
           <div class="callout emerald">
             <strong>Open Reproducibility Promise:</strong> Loads <strong>4 verified public U.S. government &amp; academic datasets at runtime</strong>
             (U.S. Census MRTS, BLS PPI/OEWS, UCI #597 factory runs, USITC HTS) with targeted synthetic augmentation only where public data does not exist.
-            Any manufacturer, planner, or lab can verify all 34 CI tests in 1.72 seconds, run live local A/B evals, or upload internal BOMs via Tab 3 BYO CSV behind their firewall.
+            Any manufacturer, planner, or lab can verify all 35 CI tests locally, run live 6-agent A/B evals, or upload internal BOMs via Tab 3 BYO CSV behind their firewall.
           </div>
         </div>
 
@@ -1460,7 +1470,7 @@
               <div class="ask-num">02</div>
               <h3>NIST &amp; Industry Evaluation Priorities</h3>
               <p>
-                Beyond Zero-Trust RBAC, OOD abstention, infeasible LP detection, and in-flight <code>after_model_callback</code> numeric verification,
+                Beyond Zero-Trust RBAC, OOD abstention, infeasible LP detection, and self-correcting <code>LoopAgent</code> numeric verification,
                 what additional failure modes should an open supply-chain AI assurance suite evaluate?
               </p>
             </div>

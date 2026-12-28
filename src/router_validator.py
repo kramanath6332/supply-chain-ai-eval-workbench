@@ -148,7 +148,10 @@ class SupplyChainOrchestrator:
             round(float(payload["breakdown"]["freight_usd"]), 2),
             round(float(payload["breakdown"]["hts_tariff_usd"]), 2),
         }
-        found_dollars = [round(float(m), 2) for m in re.findall(r"\$([0-9]+(?:\.[0-9]{1,2})?)", narrative)]
+        found_dollars = [
+            round(float(m.replace(",", "")), 2)
+            for m in re.findall(r"\$((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)", narrative)
+        ]
         mismatches = [
             val for val in found_dollars if not any(abs(val - ref) <= 0.01 for ref in allowed_dollars)
         ]
@@ -228,14 +231,20 @@ class SupplyChainOrchestrator:
             int(payload["baseline_excess_units"]),
             int(payload["optimized_excess_units"]),
         }
-        unit_mentions = [int(m) for m in re.findall(r"(\d+)\s+units", narrative)]
+        unit_mentions = [
+            int(m.replace(",", ""))
+            for m in re.findall(r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+))\s+units", narrative)
+        ]
         bad_units = [u for u in unit_mentions if u not in allowed_ints]
 
         allowed_dollars = {
             round(float(payload["baseline_net_margin_usd"]), 2),
             round(float(payload["optimized_net_margin_usd"]), 2),
         }
-        dollar_mentions = [round(float(m), 2) for m in re.findall(r"\$([0-9]+(?:\.[0-9]{1,2})?)", narrative)]
+        dollar_mentions = [
+            round(float(m.replace(",", "")), 2)
+            for m in re.findall(r"\$((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)", narrative)
+        ]
         bad_dollars = [
             d for d in dollar_mentions if not any(abs(d - ref) <= 0.05 for ref in allowed_dollars)
         ]

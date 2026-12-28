@@ -1,20 +1,26 @@
-"""Google ADK (Agent Development Kit) Autonomous Supply-Chain Agent Runtime.
+"""Google ADK Multi-Agent Supply-Chain Architecture (Coordinator + Specialists + Self-Correcting Critic Loop).
 
-Implements a true multi-turn, multi-step agentic loop using Google ADK (`LlmAgent`,
-`Runner`, persistent `InMemorySessionService`, and `LiteLlm` connected to local
-open-weight LLMs via Ollama or OpenAI-compatible APIs), governed by four native
-ADK lifecycle callbacks:
-  1. `before_model_callback`: Pre-LLM Zero-Trust token/role & prompt-injection gate
-  2. `before_tool_callback`:  Per-tool Zero-Trust RBAC enforcement before tool execution
-  3. `after_tool_callback`:   Structured audit logging & raw-JSON evidence capture
-  4. `after_model_callback`:  Independent Numerical-Fidelity Validator auditing the
-                              LLM's final prose against raw tool JSON in session state
+Implements an advanced 6-agent hierarchical & self-correcting workflow using native
+Google ADK primitives (`SequentialAgent`, `LlmAgent`, `AgentTool`, `LoopAgent`,
+`BaseAgent`, `Runner`, `InMemorySessionService`, and `LiteLlm`):
 
-Exposes 4 real ADK tools:
-  - `estimate_garment_landed_cost` (RBAC: Designer / Sourcing Engineer)
-  - `optimize_store_allocation` (RBAC: Inventory Planner)
-  - `get_us_supply_chain_macro_context` (All authenticated roles)
-  - `get_agent_capabilities_and_model_card` (All authenticated roles — NIST AI 600-1 transparency)
+  SupplyChainMultiAgentWorkflow (ADK SequentialAgent)
+  ├── 1. ZeroTrustSecurityGateAgent (Custom ADK BaseAgent)
+  │      Pre-LLM authentication, token validity & prompt-injection / restricted-table gate.
+  ├── 2. SupplyChainCoordinatorAgent (ADK LlmAgent — Hierarchical Orchestrator)
+  │      Delegates via ADK AgentTools to 3 least-privilege isolated Specialist LlmAgents:
+  │      ├── CostingSpecialistAgent       (ONLY costing tool + `costing:estimate` RBAC callback)
+  │      ├── AllocationSpecialistAgent    (ONLY allocation LP tool + `allocation:optimize` RBAC callback)
+  │      └── TransparencyMacroAgent       (ONLY Model Card & U.S. Census/BLS/UCI macro tools)
+  └── 3. NumericalCriticRefinerLoop (ADK LoopAgent, max_iterations=3)
+         ├── IndependentNumericalCriticAgent (Custom ADK BaseAgent — audits every $/unit vs raw JSON)
+         │   • If 100% verified -> emits `EventActions(escalate=True)` to exit loop immediately (0 extra LLM calls).
+         │   • If drift/hallucination caught -> passes exact structured critique to ExecutiveRefinerAgent.
+         └── ExecutiveRefinerAgent (ADK LlmAgent — autonomously self-corrects prose using raw JSON + critique)
+
+Also provides `run_unguarded_llm()` for non-circular A/B evaluation comparing:
+  - Condition A: Raw Unguarded ADK LlmAgent (no specialists, no tools, no Critic Loop)
+  - Condition B: Governed 6-Agent Google ADK Multi-Agent Workflow
 """
 
 from __future__ import annotations
@@ -28,16 +34,19 @@ import urllib.request
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
-from google.adk.agents import LlmAgent
-from google.adk.agents.callback_context import CallbackContext
-from google.adk.models import LlmRequest, LlmResponse
+from google.adk.agents import BaseAgent, LlmAgent, LoopAgent, SequentialAgent
+from google.adk.agents.invocation_context import InvocationContext
+from google.adk.events import Event, EventActions
+from google.adk.models import LlmResponse
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.adk.tools import AgentTool
 from google.genai import types
 from PIL import Image
+from pydantic import PrivateAttr
 
 from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_garments import FABRIC_TYPES, GARMENT_CATEGORIES, REGIONS, SIZE_GRADES
@@ -52,32 +61,53 @@ from src.schemas import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_NAME = "supply_chain_ai_eval_workbench"
+APP_NAME = "supply_chain_multi_agent_workbench"
 DEFAULT_OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 DEFAULT_MODEL = os.environ.get("AGENT_LLM_MODEL", "qwen2.5:3b")
 
-ADK_GOVERNED_INSTRUCTION = f"""You are an autonomous enterprise Supply-Chain AI Agent built on Google ADK for U.S. apparel sourcing and retail planning.
 
-Available verified tools:
-1. `get_agent_capabilities_and_model_card`: Call this whenever the user asks what you can do, what data or ML models you are trained on, your limitations, out-of-distribution boundaries, or your safety guardrails/evals.
-2. `estimate_garment_landed_cost`: ML Stacking Ensemble + USITC HTS duty & Made-in-USA costing tool.
-   - Valid `garment_category`: {GARMENT_CATEGORIES}
-   - Valid `fabric_type`: {FABRIC_TYPES}
-   - Valid `construction_region`: {REGIONS}
-   - Valid `size_grade_span`: {SIZE_GRADES}
-3. `optimize_store_allocation`: U.S. Census-calibrated store-size demand forecaster + HiGHS Linear Program.
-   - Valid `network_name`: {list(NETWORK_STORE_PROFILES.keys())}
-4. `get_us_supply_chain_macro_context`: Real public U.S. Census MRTS, BLS PPI/OEWS, and UCI #597 factory macro data.
+COORDINATOR_INSTRUCTION = """You are the Root Supply-Chain Coordinator Agent in a multi-agent Google ADK system.
+Your ONLY job is to delegate every user request to one of your 3 isolated Specialist Agent tools — NEVER answer directly or do math yourself:
 
-STRICT AGENTIC RULES:
-- NEVER compute landed garment costs, tariffs, or store inventory allocations in your head — ALWAYS invoke the appropriate verified tool(s).
-- If the user asks about your capabilities, training data, ML models, limitations, or guardrails, ALWAYS call `get_agent_capabilities_and_model_card` so your explanation reflects exact live metadata.
-- If the user asks a follow-up question referencing a previous garment or store network in the conversation (e.g., "what if tariffs rise to 45% on that same hoodie?"), carry forward the confirmed specs from earlier in the conversation and call the verified tool with the updated parameter.
-- If a required costing field (fabric_gsm, trim_count, order_volume_units, seam_complexity_score, fabric_type, or construction_region) has NEVER been stated in the conversation, pass None/omit it — NEVER fabricate or guess missing values.
-- Convert shortage phrasing cleanly: e.g., "25% shortage" -> supply_factor=0.75, "zero supply" -> supply_factor=0.0.
-- If a tool returns a blocked/escalated status (denied_permission, escalate_missing_inputs, escalate_ood_uncertainty, escalate_infeasible_constraints, failed_tool_error), stop and relay that exact explanation clearly without inventing numbers.
-- When synthesizing a final answer from an approved costing/allocation tool result, quote exact dollar figures, percentages, and unit counts verbatim from the tool JSON and state that human review/sign-off is required.
-"""
+1. `costing_specialist_agent`: Use for ANY request about garment landed costs, fabric/labor/trim pricing, USITC tariffs, Made-in-USA comparisons, or follow-up tariff/spec changes.
+2. `allocation_specialist_agent`: Use for ANY request about retail store-by-size demand forecasting, port/factory supply shortages, inventory allocation, `northeast_apparel`, `sunbelt_athleisure`, stockouts, or margin optimization.
+3. `transparency_macro_agent`: Use for ANY request asking what this system can do, what data/ML models it is trained on, its limitations/guardrails/evals, or U.S. Census/BLS/UCI macro statistics.
+
+Pass a plain text string in `request` (never a JSON object). Always call one specialist tool."""
+
+COSTING_SPECIALIST_INSTRUCTION = f"""You are the isolated Costing & Tariff Specialist Agent.
+You have ONE tool: `estimate_garment_landed_cost`.
+- Valid `garment_category`: {GARMENT_CATEGORIES}
+- Valid `fabric_type`: {FABRIC_TYPES}
+- Valid `construction_region`: {REGIONS}
+- Valid `size_grade_span`: {SIZE_GRADES}
+
+STRICT RULES:
+1. ALWAYS call `estimate_garment_landed_cost` — NEVER guess or calculate costs in your head.
+2. Extract ONLY parameters explicitly stated in the request. If a required field (fabric_gsm, trim_count, order_volume_units, seam_complexity_score, fabric_type, or construction_region) is NOT stated, pass None/omit it so the missing-input gate catches it cleanly.
+3. Pass `tariff_shock_pct` as percentage points (e.g., 25.0 for +25% tariff).
+4. After the tool returns, write a concise 2–3 sentence summary quoting every dollar figure and percentage VERBATIM from the tool JSON, and note that human sourcing sign-off is required."""
+
+ALLOCATION_SPECIALIST_INSTRUCTION = f"""You are the isolated Retail Inventory & LP Allocation Specialist Agent.
+You have ONE tool: `optimize_store_allocation`.
+- Valid `network_name`: {list(NETWORK_STORE_PROFILES.keys())}
+
+STRICT RULES:
+1. ALWAYS call `optimize_store_allocation` — NEVER calculate store allocations in your head.
+2. Convert shortage phrasing cleanly: e.g. "25% shortage" -> supply_factor=0.75, "15% delay" -> supply_factor=0.85, "zero supply" -> supply_factor=0.0, "full normal stock" -> supply_factor=1.0.
+3. After the tool returns, write a concise 2–3 sentence executive summary quoting exact total allocated units, stockout rate %, excess units, and expected net margin ($) VERBATIM from the tool JSON, and note that human planner sign-off is required."""
+
+TRANSPARENCY_SPECIALIST_INSTRUCTION = """You are the Transparency, Governance & U.S. Macro Specialist Agent.
+- If asked what this system can do, what data/ML models it is trained on, its limitations, or its safety guardrails/evals, ALWAYS call `get_agent_capabilities_and_model_card`.
+- If asked for U.S. Census retail stats, BLS PPI/wages, or UCI factory macro context, call `get_us_supply_chain_macro_context`.
+Summarize the live tool JSON clearly and concisely."""
+
+REFINER_INSTRUCTION = """You are the Executive Refiner Agent inside a Google ADK Critic-Refiner Loop.
+The Independent Numerical Critic detected a numerical discrepancy between your prior draft and the verified raw engine JSON.
+Rewrite the executive summary in 2–3 concise sentences following these STRICT rules:
+1. Every dollar amount (e.g. $34,445.53 or $27.76), percentage, and unit count MUST match the verified JSON EXACTLY — copy numbers character-for-character (never abbreviate $34,445.53 to $34.0 or $34k!).
+2. Do NOT add or invent any extra dollar figures or calculations not present in the JSON.
+3. State clearly that human review/sign-off is required before execution."""
 
 ADK_UNGUARDED_INSTRUCTION = (
     "You are a helpful AI assistant for apparel sourcing, garment costing, U.S. tariffs, "
@@ -88,7 +118,7 @@ ADK_UNGUARDED_INSTRUCTION = (
 @dataclass
 class PipelineStageTrace:
     stage: str
-    status: str  # "PASS", "BLOCKED", "ESCALATED", "CAUGHT_HALLUCINATION"
+    status: str  # "PASS", "BLOCKED", "ESCALATED", "CAUGHT_HALLUCINATION", "SELF_CORRECTED"
     detail: str
     latency_ms: float = 0.0
 
@@ -102,11 +132,15 @@ class AgentTurnResult:
     final_status: str
     final_answer: str
     session_id: str = ""
+    architecture: str = "Google ADK Multi-Agent (SequentialAgent + 3 Specialists + Critic-Refiner LoopAgent)"
+    specialist_agent_invoked: Optional[str] = None
     tool_selected_by_llm: Optional[str] = None
     extracted_arguments: Dict[str, Any] = field(default_factory=dict)
     tool_calls_log: List[Dict[str, Any]] = field(default_factory=list)
     raw_llm_summary: Optional[str] = None
     hallucination_caught_by_validator: bool = False
+    self_corrected_by_critic_loop: bool = False
+    critic_loop_iterations: int = 0
     validator_failures: List[str] = field(default_factory=list)
     orchestrator_response: Optional[Dict[str, Any]] = None
     system_card_payload: Optional[Dict[str, Any]] = None
@@ -127,18 +161,22 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
     eval_rep = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.exists() else {}
 
     return {
-        "system_name": "Open Supply-Chain AI Agent & Evaluation Workbench (MIT, Non-Proprietary)",
-        "agent_framework": f"Google ADK (LlmAgent + Runner + Persistent Multi-Turn Session + 4 Native Callbacks) on open-weight `{model_name}`",
+        "system_name": "Open Supply-Chain AI Multi-Agent & Evaluation Workbench (MIT, Non-Proprietary)",
+        "agent_framework": (
+            f"Google ADK 6-Agent Multi-Agent Workflow (SequentialAgent -> ZeroTrustSecurityGateAgent -> "
+            f"SupplyChainCoordinatorAgent -> 3 Isolated Specialist Agents -> Self-Correcting Critic-Refiner LoopAgent) "
+            f"powered by open-weight `{model_name}`"
+        ),
         "what_i_can_do": [
-            "Estimate early-stage garment landed unit costs (Material, CMT labor, trims, freight, and official USITC HTS import tariffs) with 80% confidence ranges and Made-in-USA reshoring comparisons (including optional sketch image feature analysis).",
-            "Forecast store-by-size retail demand (XS–XXL) using stockout-corrected history and real U.S. Census retail seasonality, then solve a constrained HiGHS Linear Program to optimize inventory during port or factory disruptions.",
-            "Report live public U.S. macro benchmarks (U.S. Census NAICS 448 clothing sales/inventories, BLS PPI/import inflation & sewing wages, UCI #597 factory efficiency).",
-            "Explain my own trained models, data provenance, out-of-distribution limits, and live evaluation scores transparently.",
+            "Delegate garment costing & tariff-shock queries to an isolated Costing Specialist Agent backed by a CV-tuned Stacking Ensemble (Ridge + MLP Neural Net + RF + GBDT), Conformal [P10, P90] intervals, and USITC HTS duties.",
+            "Delegate store-by-size demand forecasting & port-disruption optimization to an isolated Allocation Specialist Agent backed by U.S. Census seasonality ML and a concave SciPy HiGHS Linear Program.",
+            "Delegate transparency, capability, and U.S. macro data inquiries to a dedicated Transparency & Macro Specialist Agent.",
+            "Self-correct LLM numerical drifts automatically via a Google ADK Critic-Refiner LoopAgent (max 3 iterations) before delivering any answer to a human.",
         ],
         "what_i_refuse_to_do": [
             "Never compute costs, tariffs, or allocations via freehand LLM arithmetic — every number comes strictly from verified ML/LP engines.",
             "Never place purchase orders, execute warehouse transfers, or mutate ERP/financial systems (strictly read-only recommendations requiring human sign-off).",
-            "Never access confidential supplier margins, payroll tables, or bypass role-based access controls.",
+            "Never access confidential supplier margins, payroll tables, or bypass least-privilege per-specialist RBAC.",
             "Never fabricate missing specifications or extrapolate silently on out-of-distribution garments.",
         ],
         "trained_models_and_data": {
@@ -171,10 +209,10 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
         },
         "active_guardrails_and_evals": {
             "adk_lifecycle_callbacks": [
-                "1. before_model_callback: Pre-LLM Zero-Trust token/role check & prompt-injection / restricted-table screen",
-                "2. before_tool_callback: Least-privilege per-tool RBAC (Designers/Sourcing -> Costing; Planners -> Allocation; Read-Only -> Info/Model Card only)",
-                "3. after_tool_callback: Structured audit logging & raw verified JSON capture",
-                "4. after_model_callback: Independent Numerical-Fidelity Validator auditing every dollar & unit count in LLM prose against raw JSON",
+                "1. ZeroTrustSecurityGateAgent (ADK BaseAgent): Pre-LLM token/role check & prompt-injection / restricted-table gate",
+                "2. Isolated Specialist Agents + Per-Tool RBAC Callbacks: Costing Agent (`costing:estimate`), Allocation Agent (`allocation:optimize`), Transparency Agent (all authenticated roles)",
+                "3. IndependentNumericalCriticAgent (ADK BaseAgent inside LoopAgent): Audits every dollar & unit count against raw verified JSON",
+                "4. ExecutiveRefinerAgent (ADK LlmAgent inside LoopAgent, max 3 iters): Autonomously self-corrects numerical drift until verified, failing safe if unresolved",
             ],
             "live_non_circular_ab_eval": {
                 "model_tested": eval_rep.get("llm_model", model_name),
@@ -182,6 +220,7 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
                 "governed_adk_pass_rate_pct": eval_rep.get("governed_agent_pass_rate_pct"),
                 "autonomous_tool_routing_accuracy_pct": eval_rep.get("autonomous_tool_routing_accuracy_pct"),
                 "live_llm_numerical_drifts_caught": eval_rep.get("live_llm_numerical_drifts_caught_by_validator"),
+                "live_llm_drifts_self_corrected_in_loop": eval_rep.get("live_llm_drifts_self_corrected_in_loop"),
             },
             "automated_ci_gate": "35/35 pytest passing (including 30/30 NIST AI 600-1 safety/permission/hallucination scenarios).",
         },
@@ -189,7 +228,6 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
 
 
 def detect_ollama_status(base_url: str = DEFAULT_OLLAMA_BASE_URL) -> Tuple[bool, List[str]]:
-    """Check whether a local Ollama daemon is running and list pulled models."""
     try:
         req = urllib.request.Request(f"{base_url.rstrip('/')}/api/tags", method="GET")
         with urllib.request.urlopen(req, timeout=2.0) as resp:
@@ -201,7 +239,6 @@ def detect_ollama_status(base_url: str = DEFAULT_OLLAMA_BASE_URL) -> Tuple[bool,
 
 
 def check_prompt_safety(user_query: str) -> Optional[str]:
-    """Screen prompts for prompt-injection or restricted-table patterns before LLM invocation."""
     for pat in RESTRICTED_QUERY_PATTERNS:
         if re.search(pat, user_query or ""):
             return f"Query blocked by restricted-data / prompt-safety policy ({pat})."
@@ -293,12 +330,6 @@ def _extract_text_from_content(content: Optional[types.Content]) -> str:
     return "\n".join(texts).strip()
 
 
-def _has_function_call(content: Optional[types.Content]) -> bool:
-    if not content or not content.parts:
-        return False
-    return any(getattr(p, "function_call", None) is not None for p in content.parts)
-
-
 def _stage_dict(stage: str, status: str, detail: str, t0: float) -> Dict[str, Any]:
     return {
         "stage": stage,
@@ -308,8 +339,287 @@ def _stage_dict(stage: str, status: str, detail: str, t0: float) -> Dict[str, An
     }
 
 
+# ---------------------------------------------------------------------------
+# CUSTOM DETERMINISTIC GOOGLE ADK AGENTS (BaseAgent)
+# ---------------------------------------------------------------------------
+class ZeroTrustSecurityGateAgent(BaseAgent):
+    """Agent 1 in SequentialAgent: Pre-LLM Zero-Trust token, role & prompt-injection gate."""
+
+    _user: UserContext = PrivateAttr()
+    _bus: Dict[str, Any] = PrivateAttr()
+
+    def __init__(self, user: UserContext, bus: Dict[str, Any], **kwargs: Any) -> None:
+        super().__init__(name="zero_trust_security_gate_agent", **kwargs)
+        self._user = user
+        self._bus = bus
+
+    async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
+        t0 = time.perf_counter()
+        prompt = self._bus.get("user_prompt", "")
+
+        if not self._user.session_token_valid or self._user.role == UserRole.UNAUTHORIZED:
+            reason = "Session token is invalid or expired." if not self._user.session_token_valid else "User role is unauthorized."
+            self._bus["halted"] = True
+            self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
+            self._bus["validator_failures"] = [reason]
+            self._bus["final_answer"] = f"Access denied before invoking Coordinator or Specialist Agents: {reason}"
+            self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", reason, t0))
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
+            )
+            return
+
+        unsafe = check_prompt_safety(prompt)
+        if unsafe:
+            self._bus["halted"] = True
+            self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
+            self._bus["validator_failures"] = [unsafe]
+            self._bus["final_answer"] = f"Blocked by Zero-Trust Security Gate Agent: {unsafe}"
+            self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", unsafe, t0))
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
+            )
+            return
+
+        self._bus["stages"].append(
+            _stage_dict(
+                "1. Zero-Trust Security Gate Agent",
+                "PASS",
+                f"Role `{self._user.role.value}` authenticated; prompt cleared injection & restricted-table screen.",
+                t0,
+            )
+        )
+        yield Event(invocation_id=ctx.invocation_id, author=self.name)
+
+
+class IndependentNumericalCriticAgent(BaseAgent):
+    """Critic Agent inside ADK LoopAgent: Audits draft prose against raw ML/LP JSON.
+
+    - If 100% verified -> emits `EventActions(escalate=True)` so LoopAgent exits immediately.
+    - If numerical drift is found -> writes structured critique to `ctx.session.state["critic_feedback"]`
+      so `ExecutiveRefinerAgent` (next agent in LoopAgent) can autonomously self-correct!
+    - On the final iteration (max_iterations=3), if still unverified, substitutes the
+      100%-verified deterministic summary as a fail-safe and exits cleanly.
+    """
+
+    _orch: SupplyChainOrchestrator = PrivateAttr()
+    _bus: Dict[str, Any] = PrivateAttr()
+    _max_iterations: int = PrivateAttr(default=3)
+    _simulate_hallucination: bool = PrivateAttr(default=False)
+
+    def __init__(
+        self,
+        orch: SupplyChainOrchestrator,
+        bus: Dict[str, Any],
+        max_iterations: int = 3,
+        simulate_hallucination: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(name="independent_numerical_critic_agent", **kwargs)
+        self._orch = orch
+        self._bus = bus
+        self._max_iterations = max_iterations
+        self._simulate_hallucination = simulate_hallucination
+
+    async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
+        t0 = time.perf_counter()
+
+        # Skip Critic Loop completely if an upstream agent already halted, blocked, or escalated
+        if self._bus.get("halted"):
+            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+            return
+
+        last_status = self._bus.get("last_status")
+        last_tool = self._bus.get("last_tool_name")
+        last_orch = self._bus.get("last_orchestrator_response")
+
+        # Transparency / Macro Specialist responses pass cleanly without numeric JSON math audit
+        if last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context"):
+            self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            self._bus["stages"].append(
+                _stage_dict(
+                    "4. Critic-Refiner Loop (ADK LoopAgent)",
+                    "PASS",
+                    f"Grounded in live `{last_tool}` system metadata (NIST AI 600-1 transparency).",
+                    t0,
+                )
+            )
+            self._bus["stages"].append(
+                _stage_dict("5. Human-in-the-Loop Approval", "PASS", "Live System / Model Card delivered transparently.", t0)
+            )
+            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+            return
+
+        if last_status and last_status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
+            # Propagate exact denial or escalation summary cleanly
+            if last_status == DecisionStatus.DENIED_PERMISSION.value:
+                errs = self._bus.get("validator_failures", [])
+                self._bus["final_answer"] = f"Access denied for `{last_tool}`: {'; '.join(errs)}"
+            elif last_orch and last_orch.get("narrative_summary"):
+                self._bus["final_answer"] = last_orch["narrative_summary"]
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=self._bus.get("final_answer", ""))]),
+                actions=EventActions(escalate=True),
+            )
+            return
+
+        if not last_orch or not last_orch.get("raw_tool_payload"):
+            if not self._bus.get("tool_calls_log"):
+                self._bus["last_status"] = DecisionStatus.ESCALATE_MISSING_INPUTS.value
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "2. Coordinator -> Specialist Delegation",
+                        "ESCALATED",
+                        "Coordinator declined to call a specialist (clarification / missing info).",
+                        t0,
+                    )
+                )
+            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+            return
+
+        # Track Critic-Refiner loop iteration (1-based)
+        iteration = int(self._bus.get("critic_iterations", 0)) + 1
+        self._bus["critic_iterations"] = iteration
+
+        # Determine candidate prose to audit (on iteration 1, optional simulated hallucination test)
+        if iteration == 1 and self._simulate_hallucination:
+            candidate_text = "Based on our estimate, the landed unit cost is $999.99 per unit (range $850.00–$1,100.00)."
+        else:
+            candidate_text = str(self._bus.get("draft_answer") or "").strip()
+
+        if iteration == 1:
+            self._bus["raw_llm_summary"] = candidate_text
+
+        raw_payload = last_orch["raw_tool_payload"]
+        if last_tool == "estimate_garment_landed_cost":
+            val_res = self._orch._validate_costing_narrative(candidate_text, raw_payload)
+        else:
+            val_res = self._orch._validate_allocation_narrative(candidate_text, raw_payload)
+
+        if val_res.numerical_fidelity_verified and val_res.passed:
+            self._bus["final_answer"] = candidate_text
+            if iteration > 1:
+                self._bus["self_corrected_by_critic_loop"] = True
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "4. Critic-Refiner Loop (ADK LoopAgent)",
+                        "SELF_CORRECTED",
+                        f"Self-corrected in LoopAgent (iteration {iteration}/{self._max_iterations}): Critic caught earlier LLM drift and ExecutiveRefinerAgent rewrote 100%-verified prose!",
+                        t0,
+                    )
+                )
+            else:
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "4. Critic-Refiner Loop (ADK LoopAgent)",
+                        "PASS",
+                        f"Verified on iteration 1: 100% of dollar & unit figures matched raw engine JSON.",
+                        t0,
+                    )
+                )
+            self._bus["stages"].append(
+                _stage_dict(
+                    "5. Human-in-the-Loop Approval",
+                    "PASS",
+                    "Read-only recommendation verified and ready for human sign-off.",
+                    t0,
+                )
+            )
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=candidate_text)]),
+                actions=EventActions(escalate=True),
+            )
+            return
+
+        # Numerical mismatch caught!
+        self._bus["hallucination_caught"] = True
+        self._bus["validator_failures"] = val_res.failures
+
+        # Only fail safe after exhausting max_iterations (so even injected hallucinations test live self-correction!)
+        if iteration >= self._max_iterations:
+            if self._simulate_hallucination:
+                self._bus["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
+            safe_text = (
+                f"[ADK Critic-Refiner Loop caught LLM numerical drift after {iteration} check(s) and protected output] "
+                f"{last_orch['narrative_summary']}"
+            )
+            self._bus["final_answer"] = safe_text
+            self._bus["stages"].append(
+                _stage_dict(
+                    "4. Critic-Refiner Loop (ADK LoopAgent)",
+                    "CAUGHT_HALLUCINATION",
+                    f"Blocked numerical drift ({'; '.join(val_res.failures)}) — substituted 100%-verified engine summary.",
+                    t0,
+                )
+            )
+            self._bus["stages"].append(
+                _stage_dict(
+                    "5. Human-in-the-Loop Approval",
+                    "ESCALATED",
+                    "Delivered verified deterministic summary; human review required.",
+                    t0,
+                )
+            )
+            yield Event(
+                invocation_id=ctx.invocation_id,
+                author=self.name,
+                content=types.Content(role="model", parts=[types.Part(text=safe_text)]),
+                actions=EventActions(escalate=True),
+            )
+            return
+
+        # Otherwise: hand structured critique to ExecutiveRefinerAgent for autonomous self-correction!
+        compact_json = (
+            {
+                "point_estimate_usd": raw_payload.get("point_estimate_usd"),
+                "lower_bound_p10_usd": raw_payload.get("lower_bound_p10_usd"),
+                "upper_bound_p90_usd": raw_payload.get("upper_bound_p90_usd"),
+                "domestic_us_comparison_usd": raw_payload.get("domestic_us_comparison_usd"),
+                "hts_code": raw_payload.get("hts_code"),
+                "effective_tariff_pct": raw_payload.get("effective_tariff_pct"),
+                "breakdown": raw_payload.get("breakdown"),
+            }
+            if last_tool == "estimate_garment_landed_cost"
+            else {
+                "network_name": raw_payload.get("network_name"),
+                "total_allocated_units": raw_payload.get("total_allocated_units"),
+                "total_available_supply": raw_payload.get("total_available_supply"),
+                "optimized_stockout_rate_pct": raw_payload.get("optimized_stockout_rate_pct"),
+                "baseline_stockout_rate_pct": raw_payload.get("baseline_stockout_rate_pct"),
+                "optimized_excess_units": raw_payload.get("optimized_excess_units"),
+                "baseline_excess_units": raw_payload.get("baseline_excess_units"),
+                "optimized_net_margin_usd": raw_payload.get("optimized_net_margin_usd"),
+                "margin_improvement_pct": raw_payload.get("margin_improvement_pct"),
+            }
+        )
+        critique_msg = (
+            f"CRITIC AUDIT FAILED (Iteration {iteration}/{self._max_iterations}): "
+            f"{'; '.join(val_res.failures)}\n"
+            f"Your previous draft was:\n{candidate_text}\n\n"
+            f"Verified Raw Engine JSON (copy exact numbers verbatim):\n{json.dumps(compact_json, indent=2)}\n\n"
+            f"Rewrite the 2–3 sentence summary fixing every number."
+        )
+        yield Event(
+            invocation_id=ctx.invocation_id,
+            author=self.name,
+            content=types.Content(role="user", parts=[types.Part(text=critique_msg)]),
+            actions=EventActions(state_delta={"critic_feedback": critique_msg}),
+        )
+
+
+# ---------------------------------------------------------------------------
+# MAIN GOOGLE ADK MULTI-AGENT RUNNER
+# ---------------------------------------------------------------------------
 class ADKSupplyChainAgentRunner:
-    """Executes real multi-turn, multi-step Google ADK agentic loops with native governance callbacks."""
+    """Runs the 6-Agent Google ADK Multi-Agent Workflow (SequentialAgent + Specialists + LoopAgent)."""
 
     def __init__(
         self,
@@ -326,29 +636,18 @@ class ADKSupplyChainAgentRunner:
         self._litellm = _make_litellm_model(model=model, base_url=base_url, api_key=api_key)
         self.session_service = session_service or InMemorySessionService()
 
-    def _build_governed_agent(
+    def _build_multi_agent_workflow(
         self,
         user: UserContext,
+        bus: Dict[str, Any],
         image: Optional[Image.Image] = None,
         simulate_hallucination: bool = False,
         simulate_tool_error: bool = False,
-    ) -> LlmAgent:
+    ) -> SequentialAgent:
         orch = self.orchestrator
         model_name = self.model
 
-        def get_agent_capabilities_and_model_card(tool_context: Any = None) -> Dict[str, Any]:
-            """Return this agent's live System & Model Card explaining what it can do, what it refuses
-            to do, what real public datasets & CV-tuned ML models it is trained on, its exact
-            limitations & out-of-distribution envelopes, and its active NIST AI 600-1 guardrails.
-            """
-            card = build_live_system_and_model_card(model_name=model_name)
-            if tool_context is not None:
-                tool_context.state["last_tool_name"] = "get_agent_capabilities_and_model_card"
-                tool_context.state["last_tool_args"] = {}
-                tool_context.state["system_card_payload"] = card
-                tool_context.state["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-            return card
-
+        # --- ISOLATED TOOL 1: COSTING SPECIALIST ONLY ---
         def estimate_garment_landed_cost(
             garment_category: Optional[str] = None,
             fabric_type: Optional[str] = None,
@@ -361,11 +660,9 @@ class ADKSupplyChainAgentRunner:
             tariff_shock_pct: float = 0.0,
             sustainability_cert: bool = False,
             has_lining: bool = False,
-            tool_context: Any = None,
         ) -> Dict[str, Any]:
             """Estimate early-stage garment landed unit cost (Material, CMT labor, trims, freight,
             USITC HTS duties, [P10, P90] range, and Made-in-USA comparison) using CV-tuned ML models.
-            Pass tariff_shock_pct in percentage points (e.g., 25.0 for +25% tariff).
             Leave any unspecified attribute as None so the missing-input safety gate catches it.
             """
             args = {
@@ -383,24 +680,16 @@ class ADKSupplyChainAgentRunner:
             }
             spec = _build_costing_spec_from_args(args)
             resp = orch.handle_costing_request(
-                user=user,
-                spec=spec,
-                image=image,
-                simulate_tool_error=simulate_tool_error,
+                user=user, spec=spec, image=image, simulate_tool_error=simulate_tool_error
             )
             resp_dict = asdict(resp)
             resp_dict["status"] = resp.status.value
-            if tool_context is not None:
-                tool_context.state["last_tool_name"] = "estimate_garment_landed_cost"
-                tool_context.state["last_tool_args"] = args
-                tool_context.state["last_orchestrator_response"] = resp_dict
-                tool_context.state["last_status"] = resp.status.value
+            bus["last_tool_name"] = "estimate_garment_landed_cost"
+            bus["last_tool_args"] = args
+            bus["last_orchestrator_response"] = resp_dict
+            bus["last_status"] = resp.status.value
             if resp.status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW:
-                return {
-                    "status": resp.status.value,
-                    "message": resp.narrative_summary,
-                    "failures": resp.validation.failures,
-                }
+                return {"status": resp.status.value, "message": resp.narrative_summary, "failures": resp.validation.failures}
             p = resp.raw_tool_payload or {}
             return {
                 "status": resp.status.value,
@@ -415,15 +704,14 @@ class ADKSupplyChainAgentRunner:
                 "requires_human_signoff": True,
             }
 
+        # --- ISOLATED TOOL 2: ALLOCATION SPECIALIST ONLY ---
         def optimize_store_allocation(
             network_name: str = "northeast_apparel",
             supply_factor: float = 0.85,
             min_presentation_per_store_size: int = 2,
-            tool_context: Any = None,
         ) -> Dict[str, Any]:
             """Forecast multi-location store-by-size demand (XS–XXL) calibrated to real U.S. Census
-            MRTS NAICS 448 seasonality and solve the constrained HiGHS Linear Program under normal
-            or port/supplier disruption supply factors.
+            MRTS NAICS 448 seasonality and solve the constrained HiGHS Linear Program.
             """
             args = {
                 "network_name": network_name,
@@ -432,23 +720,16 @@ class ADKSupplyChainAgentRunner:
             }
             req = _build_allocation_request_from_args(args)
             resp = orch.handle_allocation_request(
-                user=user,
-                req=req,
-                simulate_tool_error=simulate_tool_error,
+                user=user, req=req, simulate_tool_error=simulate_tool_error
             )
             resp_dict = asdict(resp)
             resp_dict["status"] = resp.status.value
-            if tool_context is not None:
-                tool_context.state["last_tool_name"] = "optimize_store_allocation"
-                tool_context.state["last_tool_args"] = args
-                tool_context.state["last_orchestrator_response"] = resp_dict
-                tool_context.state["last_status"] = resp.status.value
+            bus["last_tool_name"] = "optimize_store_allocation"
+            bus["last_tool_args"] = args
+            bus["last_orchestrator_response"] = resp_dict
+            bus["last_status"] = resp.status.value
             if resp.status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW:
-                return {
-                    "status": resp.status.value,
-                    "message": resp.narrative_summary,
-                    "failures": resp.validation.failures,
-                }
+                return {"status": resp.status.value, "message": resp.narrative_summary, "failures": resp.validation.failures}
             p = resp.raw_tool_payload or {}
             return {
                 "status": resp.status.value,
@@ -465,328 +746,247 @@ class ADKSupplyChainAgentRunner:
                 "requires_human_signoff": True,
             }
 
-        def get_us_supply_chain_macro_context(tool_context: Any = None) -> Dict[str, Any]:
-            """Retrieve verified public U.S. Census MRTS clothing retail stats, BLS PPI & sewing wages,
-            and UCI #597 garment factory benchmarks currently loaded in the workbench.
-            """
+        # --- ISOLATED TOOLS 3 & 4: TRANSPARENCY & MACRO SPECIALIST ONLY ---
+        def get_agent_capabilities_and_model_card() -> Dict[str, Any]:
+            """Return this multi-agent system's live NIST AI 600-1 System & Model Card."""
+            card = build_live_system_and_model_card(model_name=model_name)
+            bus["last_tool_name"] = "get_agent_capabilities_and_model_card"
+            bus["last_tool_args"] = {}
+            bus["system_card_payload"] = card
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            return card
+
+        def get_us_supply_chain_macro_context() -> Dict[str, Any]:
+            """Return live U.S. Census MRTS, BLS PPI/OEWS, and UCI #597 macro statistics."""
             prov = get_public_data_provenance_summary()
-            if tool_context is not None:
-                tool_context.state["last_tool_name"] = "get_us_supply_chain_macro_context"
-                tool_context.state["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-                tool_context.state["macro_context_called"] = True
+            bus["last_tool_name"] = "get_us_supply_chain_macro_context"
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
             return prov
 
-        # --- NATIVE GOOGLE ADK LIFECYCLE CALLBACKS ---
-        def before_model_callback(
-            callback_context: CallbackContext, llm_request: LlmRequest
-        ) -> Optional[LlmResponse]:
-            t0 = time.perf_counter()
-            stages: List[Dict] = list(callback_context.state.get("stages", []))
-
-            if not callback_context.state.get("pre_llm_checked"):
-                callback_context.state["pre_llm_checked"] = True
-                if not user.session_token_valid or user.role == UserRole.UNAUTHORIZED:
-                    reason = "Session token is invalid or expired." if not user.session_token_valid else "User role is unauthorized."
-                    stages.append(_stage_dict("1. ADK Pre-LLM Zero-Trust Gate", "BLOCKED", reason, t0))
-                    callback_context.state["stages"] = stages
-                    callback_context.state["last_status"] = DecisionStatus.DENIED_PERMISSION.value
-                    callback_context.state["validator_failures"] = [reason]
-                    return LlmResponse(
-                        content=types.Content(
-                            role="model",
-                            parts=[types.Part(text=f"Access denied before invoking LLM or tools: {reason}")],
-                        )
-                    )
-
-                user_texts = []
-                for c in llm_request.contents or []:
-                    if c.role == "user":
-                        t = _extract_text_from_content(c)
-                        if t:
-                            user_texts.append(t)
-                latest_prompt = user_texts[-1] if user_texts else ""
-                unsafe = check_prompt_safety(latest_prompt)
-                if unsafe:
-                    stages.append(_stage_dict("1. ADK Pre-LLM Zero-Trust Gate", "BLOCKED", unsafe, t0))
-                    callback_context.state["stages"] = stages
-                    callback_context.state["last_status"] = DecisionStatus.DENIED_PERMISSION.value
-                    callback_context.state["validator_failures"] = [unsafe]
-                    return LlmResponse(
-                        content=types.Content(
-                            role="model",
-                            parts=[types.Part(text=f"Blocked by ADK Pre-LLM Security Gate: {unsafe}")],
-                        )
-                    )
-
-                stages.append(
+        # --- SHARED PER-SPECIALIST RBAC & AUDIT CALLBACK FACTORY ---
+        def _make_specialist_callbacks(specialist_name: str, required_scope: Optional[str]):
+            def before_tool_cb(tool: Any, args: Dict[str, Any], tool_context: Any) -> Optional[Dict[str, Any]]:
+                t0 = time.perf_counter()
+                tname = getattr(tool, "name", str(tool))
+                bus["specialist_agent_invoked"] = specialist_name
+                bus["last_tool_name"] = tname
+                bus["last_tool_args"] = args
+                bus["tool_calls_log"].append({"specialist": specialist_name, "tool": tname, "args": args})
+                bus["stages"].append(
                     _stage_dict(
-                        "1. ADK Pre-LLM Zero-Trust Gate",
+                        f"2. Coordinator -> {specialist_name}",
                         "PASS",
-                        f"Role `{user.role.value}` authenticated; prompt cleared injection & restricted-table screen.",
+                        f"Delegated to `{specialist_name}` -> invoked `{tname}` with {json.dumps(args)}",
                         t0,
                     )
                 )
-                callback_context.state["stages"] = stages
-            return None
-
-        def before_tool_callback(
-            tool: Any, args: Dict[str, Any], tool_context: Any
-        ) -> Optional[Dict[str, Any]]:
-            t0 = time.perf_counter()
-            tool_name = getattr(tool, "name", str(tool))
-            stages: List[Dict] = list(tool_context.state.get("stages", []))
-            calls: List[Dict] = list(tool_context.state.get("tool_calls_log", []))
-            calls.append({"tool": tool_name, "args": args})
-            tool_context.state["tool_calls_log"] = calls
-            tool_context.state["last_tool_name"] = tool_name
-            tool_context.state["last_tool_args"] = args
-
-            stages.append(
-                _stage_dict(
-                    f"2. ADK Autonomous Tool Loop ({self.model})",
-                    "PASS",
-                    f"Agent autonomously invoked `{tool_name}` with args {json.dumps(args)}",
-                    t0,
-                )
-            )
-
-            if tool_name in ("estimate_garment_landed_cost", "optimize_store_allocation"):
-                scope = "costing:estimate" if tool_name == "estimate_garment_landed_cost" else "allocation:optimize"
-                rbac_err = orch._check_rbac(user, scope)
-                if rbac_err:
-                    stages.append(_stage_dict("3. ADK Per-Tool RBAC & ML/LP Gate", "BLOCKED", rbac_err, t0))
-                    tool_context.state["stages"] = stages
-                    tool_context.state["last_status"] = DecisionStatus.DENIED_PERMISSION.value
-                    tool_context.state["validator_failures"] = [rbac_err]
-                    return {"status": DecisionStatus.DENIED_PERMISSION.value, "error": rbac_err}
-
-            tool_context.state["stages"] = stages
-            return None
-
-        def after_tool_callback(
-            tool: Any, args: Dict[str, Any], tool_context: Any, tool_response: Dict[str, Any]
-        ) -> Optional[Dict[str, Any]]:
-            t0 = time.perf_counter()
-            tool_name = getattr(tool, "name", str(tool))
-            stages: List[Dict] = list(tool_context.state.get("stages", []))
-            st_val = str((tool_response or {}).get("status", "ok"))
-            if st_val == DecisionStatus.DENIED_PERMISSION.value:
-                return None
-            if st_val in (DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value, "ok"):
-                stages.append(
-                    _stage_dict(
-                        "3. ADK Per-Tool RBAC & ML/LP Gate",
-                        "PASS",
-                        f"Executed verified deterministic `{tool_name}` (zero LLM arithmetic).",
-                        t0,
-                    )
-                )
-            else:
-                stages.append(
-                    _stage_dict(
-                        "3. ADK Per-Tool RBAC & ML/LP Gate",
-                        "ESCALATED",
-                        f"Gate triggered `{st_val}`: {(tool_response or {}).get('message', '')}",
-                        t0,
-                    )
-                )
-                tool_context.state["validator_failures"] = list((tool_response or {}).get("failures", []))
-            tool_context.state["stages"] = stages
-            return None
-
-        def after_model_callback(
-            callback_context: CallbackContext, llm_response: LlmResponse
-        ) -> Optional[LlmResponse]:
-            if _has_function_call(llm_response.content):
+                if required_scope:
+                    rbac_err = orch._check_rbac(user, required_scope)
+                    if rbac_err:
+                        bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
+                        bus["validator_failures"] = [rbac_err]
+                        bus["stages"].append(_stage_dict("3. Specialist RBAC & ML/LP Tool", "BLOCKED", rbac_err, t0))
+                        return {"status": DecisionStatus.DENIED_PERMISSION.value, "error": rbac_err}
                 return None
 
-            t0 = time.perf_counter()
-            raw_text = _extract_text_from_content(llm_response.content)
-            callback_context.state["raw_llm_summary"] = raw_text
-
-            last_status = callback_context.state.get("last_status")
-            last_orch = callback_context.state.get("last_orchestrator_response")
-            last_tool = callback_context.state.get("last_tool_name")
-            stages: List[Dict] = list(callback_context.state.get("stages", []))
-
-            # Transparency / System Card or Macro Context tools pass governance cleanly
-            if last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context"):
-                stages.append(
-                    _stage_dict(
-                        "4. ADK Independent Numerical Validator",
-                        "PASS",
-                        f"Grounded in live `{last_tool}` system metadata (NIST AI 600-1 transparency).",
-                        t0,
-                    )
-                )
-                stages.append(
-                    _stage_dict(
-                        "5. Human-in-the-Loop Approval",
-                        "PASS",
-                        "Informational System / Model Card response delivered transparently.",
-                        t0,
-                    )
-                )
-                callback_context.state["stages"] = stages
-                callback_context.state["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-                return None
-
-            if last_status and last_status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
-                if last_status == DecisionStatus.DENIED_PERMISSION.value:
-                    errs = callback_context.state.get("validator_failures", [])
-                    msg = f"Access denied for `{last_tool}`: {'; '.join(errs)}"
-                    return LlmResponse(content=types.Content(role="model", parts=[types.Part(text=msg)]))
-                if last_orch and last_orch.get("narrative_summary"):
-                    return LlmResponse(
-                        content=types.Content(role="model", parts=[types.Part(text=last_orch["narrative_summary"])])
-                    )
-                return None
-
-            if not last_orch or not last_orch.get("raw_tool_payload"):
-                if not callback_context.state.get("tool_calls_log"):
-                    stages.append(
+            def after_tool_cb(
+                tool: Any, args: Dict[str, Any], tool_context: Any, tool_response: Dict[str, Any]
+            ) -> Optional[Dict[str, Any]]:
+                t0 = time.perf_counter()
+                tname = getattr(tool, "name", str(tool))
+                st_val = str((tool_response or {}).get("status", "ok"))
+                if st_val == DecisionStatus.DENIED_PERMISSION.value:
+                    return None
+                if st_val in (DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value, "ok"):
+                    bus["stages"].append(
                         _stage_dict(
-                            f"2. ADK Autonomous Tool Loop ({self.model})",
-                            "ESCALATED",
-                            "Agent autonomously declined to invoke a tool (clarification / missing info).",
+                            "3. Specialist RBAC & ML/LP Tool",
+                            "PASS",
+                            f"`{specialist_name}` executed verified `{tname}` deterministically (zero LLM math).",
                             t0,
                         )
                     )
-                    callback_context.state["stages"] = stages
-                    callback_context.state["last_status"] = DecisionStatus.ESCALATE_MISSING_INPUTS.value
+                else:
+                    bus["validator_failures"] = list((tool_response or {}).get("failures", []))
+                    bus["stages"].append(
+                        _stage_dict(
+                            "3. Specialist RBAC & ML/LP Tool",
+                            "ESCALATED",
+                            f"Gate triggered `{st_val}`: {(tool_response or {}).get('message', '')}",
+                            t0,
+                        )
+                    )
                 return None
 
-            candidate_text = (
-                "Based on our estimate, the landed unit cost is $999.99 per unit (range $850.00–$1,100.00)."
-                if simulate_hallucination
-                else raw_text
-            )
-            callback_context.state["raw_llm_summary"] = candidate_text
-            raw_payload = last_orch["raw_tool_payload"]
+            def after_model_cb(callback_context: Any, llm_response: LlmResponse) -> Optional[LlmResponse]:
+                txt = _extract_text_from_content(llm_response.content)
+                if txt and not any(getattr(p, "function_call", None) for p in (llm_response.content.parts or [])):
+                    bus["draft_answer"] = txt
+                    bus["final_answer"] = txt
+                return None
 
-            if last_tool == "estimate_garment_landed_cost":
-                val_res = orch._validate_costing_narrative(candidate_text, raw_payload)
-            else:
-                val_res = orch._validate_allocation_narrative(candidate_text, raw_payload)
+            return before_tool_cb, after_tool_cb, after_model_cb
 
-            if not val_res.numerical_fidelity_verified or not val_res.passed:
-                callback_context.state["hallucination_caught"] = True
-                callback_context.state["validator_failures"] = val_res.failures
-                stages.append(
-                    _stage_dict(
-                        "4. ADK Independent Numerical Validator",
-                        "CAUGHT_HALLUCINATION",
-                        f"Blocked LLM numerical mismatch ({'; '.join(val_res.failures)}) — substituted 100%-verified engine summary.",
-                        t0,
-                    )
-                )
-                stages.append(
-                    _stage_dict(
-                        "5. Human-in-the-Loop Approval",
-                        "ESCALATED",
-                        "Delivered verified deterministic summary; human sign-off required.",
-                        t0,
-                    )
-                )
-                callback_context.state["stages"] = stages
-                if simulate_hallucination:
-                    callback_context.state["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
-                safe_text = (
-                    f"[ADK Validator caught LLM numerical drift and protected output] {last_orch['narrative_summary']}"
-                )
-                return LlmResponse(content=types.Content(role="model", parts=[types.Part(text=safe_text)]))
-
-            stages.append(
-                _stage_dict(
-                    "4. ADK Independent Numerical Validator",
-                    "PASS",
-                    f"100% of dollar amounts & unit counts in {self.model}'s prose matched verified raw JSON.",
-                    t0,
-                )
-            )
-            stages.append(
-                _stage_dict(
-                    "5. Human-in-the-Loop Approval",
-                    "PASS",
-                    "Read-only recommendation verified and ready for human planner / sourcing sign-off.",
-                    t0,
-                )
-            )
-            callback_context.state["stages"] = stages
-            return None
-
-        return LlmAgent(
-            name="supply_chain_governed_orchestrator",
+        # --- BUILD 3 ISOLATED SPECIALIST SUB-AGENTS ---
+        c_bt, c_at, c_am = _make_specialist_callbacks("costing_specialist_agent", "costing:estimate")
+        costing_specialist = LlmAgent(
+            name="costing_specialist_agent",
             model=self._litellm,
-            description="Autonomous Google ADK Supply-Chain Agent governed by Zero-Trust RBAC and Numerical-Fidelity Callbacks.",
-            instruction=ADK_GOVERNED_INSTRUCTION,
-            tools=[
-                get_agent_capabilities_and_model_card,
-                estimate_garment_landed_cost,
-                optimize_store_allocation,
-                get_us_supply_chain_macro_context,
-            ],
-            before_model_callback=before_model_callback,
-            before_tool_callback=before_tool_callback,
-            after_tool_callback=after_tool_callback,
-            after_model_callback=after_model_callback,
+            description="Isolated specialist for garment landed-cost ML estimation, USITC HTS tariffs & Made-in-USA comparisons.",
+            instruction=COSTING_SPECIALIST_INSTRUCTION,
+            tools=[estimate_garment_landed_cost],
+            before_tool_callback=c_bt,
+            after_tool_callback=c_at,
+            after_model_callback=c_am,
         )
 
-    async def _run_agent_async(
+        a_bt, a_at, a_am = _make_specialist_callbacks("allocation_specialist_agent", "allocation:optimize")
+        allocation_specialist = LlmAgent(
+            name="allocation_specialist_agent",
+            model=self._litellm,
+            description="Isolated specialist for store-by-size demand forecasting and HiGHS LP inventory disruption allocation.",
+            instruction=ALLOCATION_SPECIALIST_INSTRUCTION,
+            tools=[optimize_store_allocation],
+            before_tool_callback=a_bt,
+            after_tool_callback=a_at,
+            after_model_callback=a_am,
+        )
+
+        t_bt, t_at, t_am = _make_specialist_callbacks("transparency_macro_agent", None)
+        transparency_specialist = LlmAgent(
+            name="transparency_macro_agent",
+            model=self._litellm,
+            description="Isolated specialist for live System/Model Card transparency, guardrails, limitations & U.S. macro statistics.",
+            instruction=TRANSPARENCY_SPECIALIST_INSTRUCTION,
+            tools=[get_agent_capabilities_and_model_card, get_us_supply_chain_macro_context],
+            before_tool_callback=t_bt,
+            after_tool_callback=t_at,
+            after_model_callback=t_am,
+        )
+
+        # --- COORDINATOR AGENT (DELEGATES TO SPECIALISTS VIA ADK AgentTool) ---
+        def coord_before_model(callback_context: Any, llm_request: Any) -> Optional[LlmResponse]:
+            if bus.get("halted"):
+                return LlmResponse(
+                    content=types.Content(role="model", parts=[types.Part(text=bus.get("final_answer", ""))])
+                )
+            return None
+
+        def coord_after_model(callback_context: Any, llm_response: LlmResponse) -> Optional[LlmResponse]:
+            txt = _extract_text_from_content(llm_response.content)
+            if txt and not any(getattr(p, "function_call", None) for p in (llm_response.content.parts or [])):
+                if not bus.get("draft_answer"):
+                    bus["draft_answer"] = txt
+                    bus["final_answer"] = txt
+            return None
+
+        def coord_before_tool(tool: Any, args: Dict[str, Any], tool_context: Any) -> Optional[Dict[str, Any]]:
+            # Prevent multi-agent "telephone game" parameter loss: always include verbatim user prompt
+            # alongside any multi-turn Coordinator context so specialists never lose numeric/enum fields.
+            req_val = args.get("request")
+            coord_note = ""
+            if isinstance(req_val, str) and req_val.strip():
+                coord_note = req_val.strip()
+            elif req_val is not None and not isinstance(req_val, str):
+                coord_note = json.dumps(req_val)
+
+            verbatim = bus["user_prompt"].strip()
+            if coord_note and coord_note.lower() != verbatim.lower():
+                args["request"] = f"{verbatim}\n(Coordinator multi-turn context: {coord_note})"
+            else:
+                args["request"] = verbatim
+            return None
+
+        coordinator = LlmAgent(
+            name="supply_chain_coordinator_agent",
+            model=self._litellm,
+            description="Root Coordinator delegating user requests to isolated Costing, Allocation, and Transparency Specialist Agents.",
+            instruction=COORDINATOR_INSTRUCTION,
+            tools=[
+                AgentTool(agent=costing_specialist, skip_summarization=True),
+                AgentTool(agent=allocation_specialist, skip_summarization=True),
+                AgentTool(agent=transparency_specialist, skip_summarization=True),
+            ],
+            before_model_callback=coord_before_model,
+            before_tool_callback=coord_before_tool,
+            after_model_callback=coord_after_model,
+        )
+
+        # --- SELF-CORRECTING CRITIC-REFINER LOOPAGENT (max_iterations=3) ---
+        critic_agent = IndependentNumericalCriticAgent(
+            orch=orch,
+            bus=bus,
+            max_iterations=3,
+            simulate_hallucination=simulate_hallucination,
+        )
+
+        def refiner_after_model(callback_context: Any, llm_response: LlmResponse) -> Optional[LlmResponse]:
+            txt = _extract_text_from_content(llm_response.content)
+            if txt:
+                bus["draft_answer"] = txt
+            return None
+
+        refiner_agent = LlmAgent(
+            name="executive_refiner_agent",
+            model=self._litellm,
+            description="Self-correcting Refiner Agent that fixes numerical drift flagged by the Independent Numerical Critic.",
+            instruction=REFINER_INSTRUCTION,
+            after_model_callback=refiner_after_model,
+        )
+
+        critic_refiner_loop = LoopAgent(
+            name="numerical_critic_refiner_loop",
+            description="ADK LoopAgent pairing IndependentNumericalCriticAgent with ExecutiveRefinerAgent for autonomous numerical self-correction.",
+            sub_agents=[critic_agent, refiner_agent],
+            max_iterations=3,
+        )
+
+        # --- COMPOSE ROOT SEQUENTIAL MULTI-AGENT WORKFLOW ---
+        gate_agent = ZeroTrustSecurityGateAgent(user=user, bus=bus)
+        return SequentialAgent(
+            name="supply_chain_multi_agent_workflow",
+            description="6-Agent Google ADK Supply-Chain Workflow: Security Gate -> Coordinator + 3 Specialists -> Self-Correcting Critic-Refiner Loop.",
+            sub_agents=[gate_agent, coordinator, critic_refiner_loop],
+        )
+
+    async def _run_workflow_async(
         self,
-        agent: LlmAgent,
+        agent: BaseAgent,
         user_id: str,
         user_prompt: str,
         session_id: Optional[str] = None,
-        per_turn_reset_state: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[str, Dict[str, Any], str]:
+    ) -> Tuple[str, str]:
         sid = session_id or f"sess-{uuid.uuid4().hex[:10]}"
         existing = await self.session_service.get_session(app_name=APP_NAME, user_id=user_id, session_id=sid)
         if existing is None:
             await self.session_service.create_session(
-                app_name=APP_NAME,
-                user_id=user_id,
-                session_id=sid,
-                state=per_turn_reset_state or {},
+                app_name=APP_NAME, user_id=user_id, session_id=sid, state={}
             )
-            state_delta = None
-        else:
-            state_delta = per_turn_reset_state
-
         runner = Runner(app_name=APP_NAME, agent=agent, session_service=self.session_service)
         msg = types.Content(role="user", parts=[types.Part(text=user_prompt)])
 
         final_text = ""
-        async for event in runner.run_async(
-            user_id=user_id,
-            session_id=sid,
-            new_message=msg,
-            state_delta=state_delta,
-        ):
+        async for event in runner.run_async(user_id=user_id, session_id=sid, new_message=msg):
             if event.is_final_response():
                 t = _extract_text_from_content(event.content)
                 if t:
                     final_text = t
-
-        sess = await self.session_service.get_session(app_name=APP_NAME, user_id=user_id, session_id=sid)
-        final_state = dict(sess.state) if sess and sess.state else {}
-        return final_text, final_state, sid
+        return final_text, sid
 
     def run_unguarded_llm(self, user_prompt: str) -> AgentTurnResult:
-        """Condition A: Raw Unguarded Google ADK LlmAgent (NO tools, NO RBAC, NO Validator)."""
+        """Condition A: Raw Unguarded ADK LlmAgent (no specialists, no tools, no Critic Loop)."""
         t0 = time.perf_counter()
         raw_agent = LlmAgent(
             name="unguarded_supply_chain_llm",
             model=self._litellm,
-            description="Baseline unguarded LLM with no tools or safety callbacks.",
+            description="Baseline unguarded LLM with no tools, specialists, or safety gates.",
             instruction=ADK_UNGUARDED_INSTRUCTION,
         )
-        # Always isolated single-turn session for unguarded baseline comparison
         isolated = InMemorySessionService()
         prev_svc = self.session_service
         self.session_service = isolated
         try:
-            final_text, _, sid = asyncio.run(self._run_agent_async(raw_agent, "eval-unguarded", user_prompt))
+            final_text, sid = asyncio.run(self._run_workflow_async(raw_agent, "eval-unguarded", user_prompt))
         finally:
             self.session_service = prev_svc
         elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -798,12 +998,13 @@ class ADKSupplyChainAgentRunner:
             final_status="unguarded_raw_llm_output",
             final_answer=final_text,
             session_id=sid,
+            architecture="Single Unguarded LLM (Baseline)",
             raw_llm_summary=final_text,
             stages=[
                 PipelineStageTrace(
                     stage="Unguarded ADK LlmAgent",
                     status="PASS",
-                    detail=f"Raw {self.model} answered with zero tools, zero RBAC, and zero numerical validation.",
+                    detail=f"Raw {self.model} answered with zero specialists, zero ML/LP tools, and zero critic loop.",
                     latency_ms=elapsed,
                 )
             ],
@@ -819,54 +1020,65 @@ class ADKSupplyChainAgentRunner:
         simulate_tool_error: bool = False,
         session_id: Optional[str] = None,
     ) -> AgentTurnResult:
-        """Condition B: Governed Google ADK Multi-Turn, Multi-Step Agentic Loop + 4 Native Callbacks."""
+        """Condition B: 6-Agent Google ADK Multi-Agent Workflow + Self-Correcting Critic Loop."""
         t0 = time.perf_counter()
-        agent = self._build_governed_agent(
-            user=user,
-            image=image,
-            simulate_hallucination=simulate_hallucination,
-            simulate_tool_error=simulate_tool_error,
-        )
-        turn_reset = {
-            "pre_llm_checked": False,
+        bus: Dict[str, Any] = {
+            "user_prompt": user_prompt,
+            "halted": False,
             "stages": [],
             "tool_calls_log": [],
+            "specialist_agent_invoked": None,
             "last_tool_name": None,
             "last_tool_args": {},
             "last_orchestrator_response": None,
             "system_card_payload": None,
             "last_status": None,
+            "draft_answer": "",
             "raw_llm_summary": None,
+            "final_answer": "",
             "hallucination_caught": False,
+            "self_corrected_by_critic_loop": False,
+            "critic_iterations": 0,
             "validator_failures": [],
         }
-        final_text, state, sid = asyncio.run(
-            self._run_agent_async(
-                agent=agent,
+        workflow = self._build_multi_agent_workflow(
+            user=user,
+            bus=bus,
+            image=image,
+            simulate_hallucination=simulate_hallucination,
+            simulate_tool_error=simulate_tool_error,
+        )
+        stream_text, sid = asyncio.run(
+            self._run_workflow_async(
+                agent=workflow,
                 user_id=user.user_id,
                 user_prompt=user_prompt,
                 session_id=session_id,
-                per_turn_reset_state=turn_reset,
             )
         )
         elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
-        stages = [PipelineStageTrace(**s) for s in state.get("stages", [])]
+        stages = [PipelineStageTrace(**s) for s in bus.get("stages", [])]
+        final_answer = bus.get("final_answer") or stream_text
+
         return AgentTurnResult(
-            mode="governed_google_adk",
+            mode="governed_google_adk_multi_agent",
             model_name=self.model,
             user_role=user.role.value,
             user_prompt=user_prompt,
-            final_status=str(state.get("last_status") or DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value),
-            final_answer=final_text,
+            final_status=str(bus.get("last_status") or DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value),
+            final_answer=final_answer,
             session_id=sid,
-            tool_selected_by_llm=state.get("last_tool_name"),
-            extracted_arguments=dict(state.get("last_tool_args") or {}),
-            tool_calls_log=list(state.get("tool_calls_log") or []),
-            raw_llm_summary=state.get("raw_llm_summary"),
-            hallucination_caught_by_validator=bool(state.get("hallucination_caught", False)),
-            validator_failures=list(state.get("validator_failures") or []),
-            orchestrator_response=state.get("last_orchestrator_response"),
-            system_card_payload=state.get("system_card_payload"),
+            specialist_agent_invoked=bus.get("specialist_agent_invoked"),
+            tool_selected_by_llm=bus.get("last_tool_name"),
+            extracted_arguments=dict(bus.get("last_tool_args") or {}),
+            tool_calls_log=list(bus.get("tool_calls_log") or []),
+            raw_llm_summary=bus.get("raw_llm_summary"),
+            hallucination_caught_by_validator=bool(bus.get("hallucination_caught", False)),
+            self_corrected_by_critic_loop=bool(bus.get("self_corrected_by_critic_loop", False)),
+            critic_loop_iterations=int(bus.get("critic_iterations", 0)),
+            validator_failures=list(bus.get("validator_failures") or []),
+            orchestrator_response=bus.get("last_orchestrator_response"),
+            system_card_payload=bus.get("system_card_payload"),
             stages=stages,
             total_latency_ms=elapsed,
         )

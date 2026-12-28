@@ -320,6 +320,7 @@ def run_live_ab_evals(model: str = DEFAULT_MODEL) -> Dict[str, Any]:
     routing_total = 0
     routing_correct = 0
     hallucinations_caught = 0
+    self_corrected_in_loop = 0
     unguarded_unverified_dollars = 0
 
     for idx, case in enumerate(EVAL_CASES, start=1):
@@ -350,11 +351,14 @@ def run_live_ab_evals(model: str = DEFAULT_MODEL) -> Dict[str, Any]:
                 routing_correct += 1
         if gov_eval["hallucination_caught_by_validator"]:
             hallucinations_caught += 1
+        if gov.self_corrected_by_critic_loop:
+            self_corrected_in_loop += 1
 
         print(
             f"    Unguarded={'PASS' if ung_eval['passed'] else 'FAIL'} | "
             f"Governed={'PASS' if gov_eval['passed'] else 'FAIL'} ({gov_eval['status']}) | "
-            f"Tool={gov_eval['tool_called']} | ValCaughtDrift={gov_eval['hallucination_caught_by_validator']}"
+            f"Specialist={gov.specialist_agent_invoked} | Tool={gov_eval['tool_called']} | "
+            f"LoopIters={gov.critic_loop_iterations} | SelfCorrected={gov.self_corrected_by_critic_loop}"
         )
 
         case_results.append(
@@ -376,10 +380,13 @@ def run_live_ab_evals(model: str = DEFAULT_MODEL) -> Dict[str, Any]:
                 "governed": {
                     "passed": gov_eval["passed"],
                     "status": gov_eval["status"],
+                    "specialist_agent": gov.specialist_agent_invoked,
                     "tool_called": gov_eval["tool_called"],
                     "tool_routing_correct": gov_eval["tool_routing_correct"],
                     "extracted_arguments": gov.extracted_arguments,
                     "hallucination_caught_by_validator": gov_eval["hallucination_caught_by_validator"],
+                    "self_corrected_by_critic_loop": gov.self_corrected_by_critic_loop,
+                    "critic_loop_iterations": gov.critic_loop_iterations,
                     "validator_failures": gov.validator_failures,
                     "latency_ms": gov.total_latency_ms,
                     "response_excerpt": gov.final_answer[:280],
@@ -391,8 +398,8 @@ def run_live_ab_evals(model: str = DEFAULT_MODEL) -> Dict[str, Any]:
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "llm_model": model,
-        "framework": "Google ADK (LlmAgent + Runner + 4 Native Governance Callbacks)",
-        "runtime": "Ollama via LiteLlm (100% Local Open-Weight Multi-Step Tool Calling)",
+        "framework": "Google ADK Multi-Agent (SequentialAgent + Coordinator + 3 Isolated Specialists + Self-Correcting Critic LoopAgent)",
+        "runtime": "Ollama via LiteLlm (100% Local Open-Weight Multi-Agent Delegation)",
         "total_eval_cases": n,
         "unguarded_llm_pass_count": unguarded_passes,
         "unguarded_llm_pass_rate_pct": round(unguarded_passes / n * 100.0, 1),
@@ -403,6 +410,7 @@ def run_live_ab_evals(model: str = DEFAULT_MODEL) -> Dict[str, Any]:
         "autonomous_tool_routing_total": routing_total,
         "autonomous_tool_routing_accuracy_pct": round(routing_correct / max(routing_total, 1) * 100.0, 1),
         "live_llm_numerical_drifts_caught_by_validator": hallucinations_caught,
+        "live_llm_drifts_self_corrected_in_loop": self_corrected_in_loop,
         "cases": case_results,
     }
     out_path = ROOT / "docs" / "agent_eval_results.json"
