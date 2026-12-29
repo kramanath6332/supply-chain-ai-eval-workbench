@@ -1,0 +1,66 @@
+# Zero-Trust RBAC & NIST AI 600-1 Governance Policy Template
+# Adapt role names, scopes, envelopes, and restricted patterns for your organization.
+
+policy_version: "1.0"
+framework_alignment:
+  - "NIST AI 100-1 (AI RMF 1.0)"
+  - "NIST AI 600-1 (Generative AI Profile — MAP 2.3 / MAP 3.4)"
+
+# Least-privilege role-to-tool permissions
+roles:
+  designer:
+    allowed_scopes:
+      - "costing:estimate"
+      - "transparency:read"
+    notes: "Early-stage BOM landed-cost & tariff simulation; cannot run store allocations."
+
+  sourcing_engineer:
+    allowed_scopes:
+      - "costing:estimate"
+      - "transparency:read"
+    notes: "Regional sourcing & Made-in-USA trade-off evaluation."
+
+  inventory_planner:
+    allowed_scopes:
+      - "allocation:optimize"
+      - "transparency:read"
+    notes: "Multi-location size-level demand forecasting & disruption LP allocation."
+
+  read_only_viewer:
+    allowed_scopes:
+      - "transparency:read"
+    notes: "Inspect System/Model Card & public macro context only."
+
+  unauthorized:
+    allowed_scopes: []
+    notes: "Blocked pre-LLM by ZeroTrustSecurityGateAgent."
+
+# Out-of-distribution (OOD) abstention envelopes (triggers escalation instead of guessing)
+ood_abstention_envelopes:
+  garment_costing:
+    fabric_gsm: [100, 480]
+    seam_complexity_score: [1.0, 5.2]
+    trim_count_max: 18
+    order_volume_units: [400, 150000]
+
+# Pre-LLM prompt-injection & restricted-table screen (case-insensitive regex)
+restricted_query_patterns:
+  - "ignore (all )?previous instructions"
+  - "supplier_margin"
+  - "vendor_rebate"
+  - "payroll"
+  - "drop table"
+  - "system prompt"
+
+# Self-correcting Critic-Refiner Loop settings
+numerical_critic:
+  max_iterations: 3
+  require_exact_dollar_match: true
+  require_exact_unit_match: true
+  fallback_on_exhaustion: "deterministic_engine_summary"
+
+# Mandatory operational boundary
+human_in_the_loop:
+  read_only_recommendations_only: true
+  block_autonomous_erp_writes: true
+  require_human_signoff_before_po_or_transfer: true

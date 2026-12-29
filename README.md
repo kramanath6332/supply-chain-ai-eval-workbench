@@ -6,7 +6,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![Google ADK 6-Agent](https://img.shields.io/badge/Google%20ADK-6--Agent%20Workflow%20%2F%20LiteLlm-4285F4.svg)](src/adk_agent.py)
 [![Live A/B Agent Eval](https://img.shields.io/badge/Live%20ADK%20A%2FB%20Eval-20%25%20%E2%86%92%20100%25%20(+80pp)-brightgreen.svg)](docs/agent_eval_results.json)
-[![CI Gate](https://img.shields.io/badge/Pytest%20CI%20Gate-35%2F35%20Passing-brightgreen.svg)](tests/test_nist_safety_suite.py)
+[![CI Gate](https://img.shields.io/badge/Pytest%20CI%20Gate-38%2F38%20Passing-brightgreen.svg)](tests/test_nist_safety_suite.py)
 
 > **Data Provenance & Non-Proprietary Disclosure:** This repository is an independent, unpaid open-source reference implementation created by **Krishnamoorthy Ramanath**. It is grounded in **four verified public U.S. government and academic datasets** — **U.S. Census Bureau MRTS (`NAICS 448` Clothing Stores, 94 months via FRED)**, **U.S. Bureau of Labor Statistics (BLS PPI/Import Price Indices, 95 months + OEWS May 2025 `SOC 51-6031` sewing wages)**, **USITC Harmonized Tariff Schedule (HTS Chapters 61 & 62)**, and **UCI ML Repository #597 (1,197 real garment factory production records, CC BY 4.0)** — and uses transparent synthetic augmentation **only** where no public dataset exists (proprietary factory trim BOM quotes and store-by-size stockout logs). It contains **zero** proprietary employer data, vendor quotes, or real SKUs.
 
@@ -117,8 +117,8 @@ All metrics below are generated reproducibly by running `python scripts/train_mo
 | Average Excess Inventory Units per Scenario | `37.9` | **`2.4`** | **`-93.8%`** excess stock waste |
 | Average Net Margin Improvement | Baseline | **`+9.08%`** | Higher full-price sell-through |
 
-### 5. Automated CI/CD Assurance Gate (`35/35` Pytest Passing)
-- **`35/35 (100%)`** automated tests passing, combining **`30/30` NIST AI 600-1 safety/permission/validator tests** (`S01–S30`) and **`5/5` quantitative ML, LP, UCI #597 & live Model Card verification tests**:
+### 5. Automated CI/CD Assurance Gate (`38/38` Pytest Passing)
+- **`38/38 (100%)`** automated tests passing, combining **`30/30` NIST AI 600-1 safety/permission/validator tests** (`S01–S30`), **`5/5` quantitative ML, LP, UCI #597 & live Model Card verification tests**, and **`3/3` OpenTelemetry tracing & exception-capture tests**:
   - Zero-trust RBAC cross-role isolation & expired token rejection (`S01–S07`)
   - Prompt-injection & restricted financial-table blocking (`S08–S10`)
   - Missing/negative input escalation (`S11–S16`)
@@ -160,14 +160,14 @@ python -m src.benchmark               # Refreshes docs/BENCHMARK_REPORT.md & doc
 python scripts/run_agent_evals.py     # Runs live 20-case Unguarded vs. Governed Google ADK A/B eval -> docs/agent_eval_results.json
 ```
 
-### 5. Launch the interactive 3-tab Streamlit workbench
+### 5. Launch the simplified 3-tab Streamlit workbench
 ```bash
 streamlit run app.py
 ```
-Explore all three interactive tabs in your browser:
-- **Tab 1 — Live Autonomous Multi-Agent Console:** Chat across persistent multi-turn sessions (`InMemorySessionService`) with the 6-agent Google ADK `SupplyChainMultiAgentWorkflow` (`qwen2.5:3b` / `gemma4:e2b` via Ollama), switch RBAC roles or expire tokens in the sidebar, query the live NIST AI 600-1 Model Card via `TransparencyMacroAgent`, attach an optional garment sketch, inspect the live 5-stage multi-agent & Critic-Refiner `LoopAgent` trace, and compare **Unguarded LLM vs. Governed 6-Agent ADK Workflow** side by side.
-- **Tab 2 — Agent Evals & Tuned ML Benchmarks:** Inspect the full 20-case non-circular multi-agent A/B evaluation breakdown (including `17/17` delegation accuracy and the `2` strict Critic-Refiner `LoopAgent` unit-count catches on `E06` and `E09`) and explore the CV model leaderboards for Module 1, Module 2, and 100% real-data UCI #597.
-- **Tab 3 — Mission, Architecture & Public Data:** Review the 6-agent zero-trust architecture, inspect live runtime telemetry from all 4 verified public datasets, and batch-score your own garment BOM CSV strictly in-memory behind your firewall.
+Explore all three clean tabs in your browser:
+- **`Agent`:** Chat across persistent multi-turn sessions (`InMemorySessionService`) with the 6-agent Google ADK workflow (`qwen2.5:3b` / `gemma4:e2b` via Ollama), switch RBAC roles, toggle A/B comparison or attach a sketch under **Advanced**, and inspect live step progress plus full trace details inside one collapsed **`Details & Trace`** drawer.
+- **`Benchmarks`:** One clean view switcher covering the **20-case Agent Evals**, **Costing & UCI #597 Factory ML**, **Store-Size Allocation & Census LP**, and **Reusable Templates & Batch CSV scoring**.
+- **`Traces`:** Live **OpenTelemetry Trace Inspector** backed by `logs/traces.jsonl` (parent-child span waterfall, token counts, raw LLM payloads, and exception tracebacks).
 
 ---
 
@@ -191,6 +191,7 @@ Explore all three interactive tabs in your browser:
 │   └── synthetic_retail_network.py     # Census-calibrated 2 U.S. retail networks + 20 disruptions
 ├── src/
 │   ├── adk_agent.py                    # 6-Agent Google ADK workflow (SequentialAgent, 3 Specialists, Critic-Refiner LoopAgent)
+│   ├── otel_tracing.py                 # Real OpenTelemetry JSONL + optional OTLP tracing & waterfall loader
 │   ├── schemas.py                      # Typed dataclasses & Zero-Trust RBAC context models
 │   ├── visual_features.py              # Pillow/NumPy garment sketch feature extractor & analog search
 │   ├── costing_engine.py               # Module 1: CV Stacking+MLP+GBDT + CQR + USITC HTS tariff engine
@@ -198,10 +199,16 @@ Explore all three interactive tabs in your browser:
 │   ├── allocation_engine.py            # Module 2: POS de-censoring + CV forecaster + Concave HiGHS LP solver
 │   ├── router_validator.py             # Module 3: Zero-Trust RBAC, deterministic router & Independent Validator
 │   └── benchmark.py                    # Reproducible benchmark runner -> docs/BENCHMARK_REPORT.md
+├── templates/
+│   ├── garment_bom_template.csv        # Reusable apparel BOM & tariff-shock CSV template
+│   ├── store_size_allocation_template.csv # Reusable POS stockout de-censoring & allocation CSV template
+│   └── rbac_governance_policy.yaml     # Reusable NIST AI 600-1 Zero-Trust RBAC policy template
 ├── tests/
 │   ├── test_engines.py                 # Quantitative ML, sketch, LP allocation, UCI #597 & Model Card tests (5 tests)
-│   └── test_nist_safety_suite.py       # 30-scenario NIST AI 600-1 safety & permission test suite
+│   ├── test_nist_safety_suite.py       # 30-scenario NIST AI 600-1 safety & permission test suite
+│   └── test_otel_tracing.py            # OpenTelemetry span hierarchy, exception & ADK trace tests (3 tests)
 └── docs/
+    ├── IMPLEMENTATION_GUIDE.md         # 30-min adoption guide for apparel, retail & supply-chain teams
     ├── DESIGN_DOC.md                   # System architecture, Google ADK callbacks & enterprise adaptation guide
     ├── BENCHMARK_REPORT.md             # Auto-generated quantitative evaluation report
     ├── benchmark_metrics.json          # Machine-readable ML & LP benchmark snapshot
@@ -218,7 +225,7 @@ Small- and mid-sized U.S. manufacturers, apparel brands, and retail planners can
 2. **Inventory Allocation (`src/allocation_engine.py`):** Feed weekly store-SKU-size POS sales + `on_hand_start` + `days_in_stock` telemetry into `decensor_stockout_history()` and pass real warehouse/store constraints into `AllocationRequestInput`.
 3. **Autonomous Governance & CI/CD Gate (`src/adk_agent.py`, `tests/test_nist_safety_suite.py`):** Connect `UserContext` to enterprise OAuth 2.0 / OIDC On-Behalf-Of (OBO) claims, point `LiteLlm` to an internal open-weight Ollama/vLLM server, and enforce `pytest -v` (`35/35` passing) + `scripts/run_agent_evals.py` as mandatory release gates.
 
-See [docs/DESIGN_DOC.md](docs/DESIGN_DOC.md) for full integration details.
+See [docs/IMPLEMENTATION_GUIDE.md](docs/IMPLEMENTATION_GUIDE.md) and [docs/DESIGN_DOC.md](docs/DESIGN_DOC.md) for step-by-step templates and integration details.
 
 ---
 
