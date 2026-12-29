@@ -11,6 +11,7 @@ safely governed for U.S. apparel, retail, and manufacturing supply chains:
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 import uuid
@@ -36,6 +37,13 @@ from src.allocation_engine import RetailAllocationEngine
 from src.benchmark import run_all_benchmarks
 from src.costing_engine import GarmentCostingEngine
 from src.factory_efficiency_model import train_real_uci_factory_model
+from src.otel_tracing import (
+    DEFAULT_TRACE_FILE,
+    clear_trace_log,
+    get_trace_spans,
+    load_recent_traces,
+    setup_otel_tracing,
+)
 from src.router_validator import SupplyChainOrchestrator
 from src.schemas import DecisionStatus, GarmentSpecInput, UserContext, UserRole
 
@@ -71,6 +79,7 @@ def load_adk_session_service() -> InMemorySessionService:
 orch = load_orchestrator()
 real_uci_ml = load_real_factory_ml()
 adk_session_service = load_adk_session_service()
+setup_otel_tracing()
 _prov = get_public_data_provenance_summary()
 _census_cal = load_census_retail_calibration()
 ollama_ok, ollama_models = detect_ollama_status(DEFAULT_OLLAMA_BASE_URL)
@@ -140,11 +149,12 @@ st.caption(
     "Grounded in Real Public U.S. Data (U.S. Census, BLS, USITC, UCI #597)"
 )
 
-tab1, tab2, tab3 = st.tabs(
+tab1, tab2, tab3, tab4 = st.tabs(
     [
         "1. Live Autonomous Supply-Chain Agent",
         "2. Agent Evals & Tuned ML Benchmarks",
         "3. Mission, Architecture & Public Data",
+        "4. OpenTelemetry Traces (Live)",
     ]
 )
 
@@ -429,6 +439,12 @@ with tab1:
                     expanded=False,
                 ):
                     act_log = gov.get("activity_log") or []
+                    if gov.get("trace_id"):
+                        st.caption(
+                            f"OTel Trace ID: `{gov['trace_id'][:12]}...` "
+                            f"({gov.get('otel_span_count', 0)} spans persisted to `logs/traces.jsonl` — "
+                            "open **Tab 4: OpenTelemetry Traces (Live)** for waterfall & raw LLM payloads)"
+                        )
                     if act_log:
                         st.markdown("**Step-by-Step Activity Timeline**")
                         for entry in act_log:
@@ -746,3 +762,129 @@ U.S. apparel, retail, and consumer-goods businesses face three compounding opera
                     }
                 )
             st.dataframe(pd.DataFrame(scored_rows), width="stretch", hide_index=True)
+
+
+# ---------------------------------------------------------------------------
+# TAB 4: OPENTELEMETRY TRACES (LIVE PERSISTED WATERFALL & SPAN INSPECTOR)
+# ---------------------------------------------------------------------------
+with tab4:
+    ot_h1, ot_h2, ot_h3 = st.columns([3.8, 0.9, 1.3])
+    ot_h1.subheader("OpenTelemetry Traces (Live Persisted Spans)")
+    ot_h1.caption(
+        f"Real OpenTelemetry GenAI spans from Google ADK + Security Gate + Critic Loop · "
+        f"Persisted to `{DEFAULT_TRACE_FILE.relative_to(ROOT)}` · "
+        f"OTLP endpoint: `{os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT') or 'not set (local JSONL active)'}`"
+    )
+    if ot_h2.button("🔄 Refresh", width="stretch"):
+        st.rerun()
+    if ot_h3.button("🗑️ Clear Local Traces", width="stretch"):
+        clear_trace_log()
+        st.rerun()
+
+    traces = load_recent_traces(limit=30)
+    if not traces:
+        st.info(
+            "No persisted OpenTelemetry traces yet. Send a message in Tab 1 to record a live span tree to `logs/traces.jsonl`."
+        )
+    else:
+        total_spans = sum(t["span_count"] for t in traces)
+        total_llm = sum(t["llm_calls"] for t in traces)
+        total_in_tok = sum(t["input_tokens"] for t in traces)
+        total_out_tok = sum(t["output_tokens"] for t in traces)
+        total_err = sum(t["error_count"] for t in traces)
+
+        tk1, tk2, tk3, tk4, tk5 = st.columns(5)
+        tk1.metric("Persisted Traces", len(traces))
+        tk2.metric("Total Spans", total_spans)
+        tk3.metric("LLM Calls", total_llm)
+        tk4.metric("Total Tokens (In / Out)", f"{total_in_tok:,} / {total_out_tok:,}")
+        tk5.metric("Recorded Errors", total_err)
+
+        trace_rows = [
+            {
+                "Trace ID": t["trace_id"][:12],
+                "Started (UTC)": t["started_at"],
+                "Role": t["user_role"],
+                "Status": t["final_status"],
+                "Duration (s)": round(t["duration_ms"] / 1000.0, 2),
+                "Spans": t["span_count"],
+                "LLM Calls": t["llm_calls"],
+                "Tools": t["tool_calls"],
+                "In / Out Tokens": f"{t['input_tokens']} / {t['output_tokens']}",
+                "Errors": t["error_count"],
+                "Prompt": (t["user_prompt"][:70] + "...") if len(t["user_prompt"]) > 70 else t["user_prompt"],
+            }
+            for t in traces
+        ]
+        st.dataframe(pd.DataFrame(trace_rows), width="stretch", hide_index=True)
+
+        trace_labels = [
+            f"{t['trace_id'][:12]} · {t['started_at']} · {t['final_status']} · {t['duration_ms']/1000:.1f}s · {t['user_prompt'][:45]}"
+            for t in traces
+        ]
+        selected_idx = st.selectbox(
+            "Inspect Trace Waterfall",
+            range(len(traces)),
+            format_func=lambda i: trace_labels[i],
+            index=0,
+        )
+        sel_trace = traces[selected_idx]
+        sel_spans = get_trace_spans(sel_trace["trace_id"])
+
+        if sel_spans:
+            st.markdown(f"**Span Waterfall · `{sel_trace['trace_id']}` ({len(sel_spans)} spans)**")
+            total_ms = max(sel_trace["duration_ms"], 1.0)
+            bar_width = 24
+            wf_rows = []
+            for s in sel_spans:
+                start_pos = int(min(bar_width - 1, max(0, (s["offset_ms"] / total_ms) * bar_width)))
+                len_chars = int(max(1, round((s["duration_ms"] / total_ms) * bar_width)))
+                end_pos = min(bar_width, start_pos + len_chars)
+                bar = ("░" * start_pos) + ("█" * max(1, end_pos - start_pos)) + ("░" * max(0, bar_width - end_pos))
+                attrs = s.get("attributes") or {}
+                in_t = attrs.get("gen_ai.usage.input_tokens", "")
+                out_t = attrs.get("gen_ai.usage.output_tokens", "")
+                tok_str = f"{in_t} / {out_t}" if (in_t != "" or out_t != "") else "—"
+                actor = attrs.get("gen_ai.tool.name") or attrs.get("gen_ai.agent.name") or attrs.get("supply_chain.specialist") or ""
+                wf_rows.append(
+                    {
+                        "Span": ("  " * s["depth"]) + s["name"],
+                        "Start (+ms)": s["offset_ms"],
+                        "Duration (ms)": s["duration_ms"],
+                        "Timeline": bar,
+                        "Status": s["status_code"],
+                        "In / Out Tokens": tok_str,
+                        "Tool / Agent": str(actor),
+                    }
+                )
+            st.dataframe(pd.DataFrame(wf_rows), width="stretch", hide_index=True)
+
+            st.markdown("**Span Detail Inspector (Raw LLM Payloads, Tool Args & Tracebacks)**")
+            span_idx = st.selectbox(
+                "Select Span",
+                range(len(sel_spans)),
+                format_func=lambda i: (
+                    f"{'  ' * sel_spans[i]['depth']}{sel_spans[i]['name']} "
+                    f"({sel_spans[i]['duration_ms']} ms · {sel_spans[i]['status_code']})"
+                ),
+                index=0,
+            )
+            sp = sel_spans[span_idx]
+            sm1, sm2, sm3, sm4 = st.columns(4)
+            sm1.caption(f"**Trace ID:** `{sp['trace_id']}`")
+            sm2.caption(f"**Span ID:** `{sp['span_id']}`")
+            sm3.caption(f"**Parent Span:** `{sp.get('parent_span_id') or 'root'}`")
+            sm4.caption(f"**Duration / Status:** `{sp['duration_ms']} ms` · `{sp['status_code']}`")
+
+            for ev in sp.get("events") or []:
+                if ev.get("name") == "exception":
+                    ea = ev.get("attributes") or {}
+                    st.error(f"{ea.get('exception.type', 'Exception')}: {ea.get('exception.message', '')}")
+                    if ea.get("exception.stacktrace"):
+                        st.code(ea["exception.stacktrace"], language="python")
+
+            st.json(sp.get("attributes") or {})
+            other_events = [ev for ev in (sp.get("events") or []) if ev.get("name") != "exception"]
+            if other_events:
+                with st.expander("Other Span Events", expanded=False):
+                    st.json(other_events)

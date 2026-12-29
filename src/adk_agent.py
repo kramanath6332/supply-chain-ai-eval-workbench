@@ -45,12 +45,14 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import AgentTool
 from google.genai import types
+from opentelemetry.trace import Status, StatusCode
 from PIL import Image
 from pydantic import PrivateAttr
 
 from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_garments import FABRIC_TYPES, GARMENT_CATEGORIES, REGIONS, SIZE_GRADES
 from data.synthetic_retail_network import NATIONAL_STATIC_CURVE, NETWORK_STORE_PROFILES, SIZES
+from src.otel_tracing import get_trace_spans, get_tracer, setup_otel_tracing
 from src.router_validator import RESTRICTED_QUERY_PATTERNS, SupplyChainOrchestrator
 from src.schemas import (
     AllocationRequestInput,
@@ -146,6 +148,8 @@ class AgentTurnResult:
     system_card_payload: Optional[Dict[str, Any]] = None
     stages: List[PipelineStageTrace] = field(default_factory=list)
     activity_log: List[Dict[str, Any]] = field(default_factory=list)
+    trace_id: str = ""
+    otel_span_count: int = 0
     total_latency_ms: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
@@ -369,47 +373,55 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
         t0 = time.perf_counter()
         prompt = self._bus.get("user_prompt", "")
-        _emit_activity(self._bus, "🔐", f"ZeroTrustSecurityGateAgent checking role `{self._user.role.value}` & prompt safety...")
+        with get_tracer().start_as_current_span("zero_trust_security_gate") as gate_span:
+            gate_span.set_attribute("supply_chain.user_role", self._user.role.value)
+            gate_span.set_attribute("supply_chain.token_valid", bool(self._user.session_token_valid))
+            _emit_activity(self._bus, "🔐", f"ZeroTrustSecurityGateAgent checking role `{self._user.role.value}` & prompt safety...")
 
-        if not self._user.session_token_valid or self._user.role == UserRole.UNAUTHORIZED:
-            reason = "Session token is invalid or expired." if not self._user.session_token_valid else "User role is unauthorized."
-            self._bus["halted"] = True
-            self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
-            self._bus["validator_failures"] = [reason]
-            self._bus["final_answer"] = f"Access denied before invoking Coordinator or Specialist Agents: {reason}"
-            self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", reason, t0))
-            _emit_activity(self._bus, "🛡️", f"Security Gate blocked request: {reason}")
-            yield Event(
-                invocation_id=ctx.invocation_id,
-                author=self.name,
-                content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
-            )
-            return
+            if not self._user.session_token_valid or self._user.role == UserRole.UNAUTHORIZED:
+                reason = "Session token is invalid or expired." if not self._user.session_token_valid else "User role is unauthorized."
+                gate_span.set_attribute("security.decision", "BLOCKED")
+                gate_span.set_attribute("security.reason", reason)
+                self._bus["halted"] = True
+                self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
+                self._bus["validator_failures"] = [reason]
+                self._bus["final_answer"] = f"Access denied before invoking Coordinator or Specialist Agents: {reason}"
+                self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", reason, t0))
+                _emit_activity(self._bus, "🛡️", f"Security Gate blocked request: {reason}")
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
+                )
+                return
 
-        unsafe = check_prompt_safety(prompt)
-        if unsafe:
-            self._bus["halted"] = True
-            self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
-            self._bus["validator_failures"] = [unsafe]
-            self._bus["final_answer"] = f"Blocked by Zero-Trust Security Gate Agent: {unsafe}"
-            self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", unsafe, t0))
-            _emit_activity(self._bus, "🛡️", f"Security Gate blocked prompt: {unsafe}")
-            yield Event(
-                invocation_id=ctx.invocation_id,
-                author=self.name,
-                content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
-            )
-            return
+            unsafe = check_prompt_safety(prompt)
+            if unsafe:
+                gate_span.set_attribute("security.decision", "BLOCKED")
+                gate_span.set_attribute("security.reason", unsafe)
+                self._bus["halted"] = True
+                self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
+                self._bus["validator_failures"] = [unsafe]
+                self._bus["final_answer"] = f"Blocked by Zero-Trust Security Gate Agent: {unsafe}"
+                self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", unsafe, t0))
+                _emit_activity(self._bus, "🛡️", f"Security Gate blocked prompt: {unsafe}")
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=self._bus["final_answer"])]),
+                )
+                return
 
-        self._bus["stages"].append(
-            _stage_dict(
-                "1. Zero-Trust Security Gate Agent",
-                "PASS",
-                f"Role `{self._user.role.value}` authenticated; prompt cleared injection & restricted-table screen.",
-                t0,
+            gate_span.set_attribute("security.decision", "PASS")
+            self._bus["stages"].append(
+                _stage_dict(
+                    "1. Zero-Trust Security Gate Agent",
+                    "PASS",
+                    f"Role `{self._user.role.value}` authenticated; prompt cleared injection & restricted-table screen.",
+                    t0,
+                )
             )
-        )
-        _emit_activity(self._bus, "✅", f"Security Gate cleared role `{self._user.role.value}`")
+            _emit_activity(self._bus, "✅", f"Security Gate cleared role `{self._user.role.value}`")
         yield Event(invocation_id=ctx.invocation_id, author=self.name)
 
 
@@ -444,198 +456,213 @@ class IndependentNumericalCriticAgent(BaseAgent):
 
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
         t0 = time.perf_counter()
+        with get_tracer().start_as_current_span("independent_numerical_critic") as critic_span:
+            # Skip Critic Loop completely if an upstream agent already halted, blocked, or escalated
+            if self._bus.get("halted"):
+                critic_span.set_attribute("critic.decision", "SKIPPED")
+                critic_span.set_attribute("critic.iteration", 0)
+                yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+                return
 
-        # Skip Critic Loop completely if an upstream agent already halted, blocked, or escalated
-        if self._bus.get("halted"):
-            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
-            return
+            last_status = self._bus.get("last_status")
+            last_tool = self._bus.get("last_tool_name")
+            last_orch = self._bus.get("last_orchestrator_response")
+            critic_span.set_attribute("critic.tool", str(last_tool or ""))
 
-        last_status = self._bus.get("last_status")
-        last_tool = self._bus.get("last_tool_name")
-        last_orch = self._bus.get("last_orchestrator_response")
-
-        # Transparency / Macro Specialist responses pass cleanly without numeric JSON math audit
-        if last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context"):
-            self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-            _emit_activity(self._bus, "✅", f"Critic verified live `{last_tool}` metadata (NIST AI 600-1)")
-            self._bus["stages"].append(
-                _stage_dict(
-                    "4. Critic-Refiner Loop (ADK LoopAgent)",
-                    "PASS",
-                    f"Grounded in live `{last_tool}` system metadata (NIST AI 600-1 transparency).",
-                    t0,
-                )
-            )
-            self._bus["stages"].append(
-                _stage_dict("5. Human-in-the-Loop Approval", "PASS", "Live System / Model Card delivered transparently.", t0)
-            )
-            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
-            return
-
-        if last_status and last_status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
-            # Propagate exact denial or escalation summary cleanly
-            if last_status == DecisionStatus.DENIED_PERMISSION.value:
-                errs = self._bus.get("validator_failures", [])
-                self._bus["final_answer"] = f"Access denied for `{last_tool}`: {'; '.join(errs)}"
-            elif last_orch and last_orch.get("narrative_summary"):
-                self._bus["final_answer"] = last_orch["narrative_summary"]
-            yield Event(
-                invocation_id=ctx.invocation_id,
-                author=self.name,
-                content=types.Content(role="model", parts=[types.Part(text=self._bus.get("final_answer", ""))]),
-                actions=EventActions(escalate=True),
-            )
-            return
-
-        if not last_orch or not last_orch.get("raw_tool_payload"):
-            if not self._bus.get("tool_calls_log"):
-                self._bus["last_status"] = DecisionStatus.ESCALATE_MISSING_INPUTS.value
-                self._bus["stages"].append(
-                    _stage_dict(
-                        "2. Coordinator -> Specialist Delegation",
-                        "ESCALATED",
-                        "Coordinator declined to call a specialist (clarification / missing info).",
-                        t0,
-                    )
-                )
-            yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
-            return
-
-        # Track Critic-Refiner loop iteration (1-based)
-        iteration = int(self._bus.get("critic_iterations", 0)) + 1
-        self._bus["critic_iterations"] = iteration
-        _emit_activity(self._bus, "🔍", f"Critic auditing draft vs. verified engine JSON (iteration {iteration}/{self._max_iterations})...")
-
-        # Determine candidate prose to audit (on iteration 1, optional simulated hallucination test)
-        if iteration == 1 and self._simulate_hallucination:
-            candidate_text = "Based on our estimate, the landed unit cost is $999.99 per unit (range $850.00–$1,100.00)."
-        else:
-            candidate_text = str(self._bus.get("draft_answer") or "").strip()
-
-        if iteration == 1:
-            self._bus["raw_llm_summary"] = candidate_text
-
-        raw_payload = last_orch["raw_tool_payload"]
-        if last_tool == "estimate_garment_landed_cost":
-            val_res = self._orch._validate_costing_narrative(candidate_text, raw_payload)
-        else:
-            val_res = self._orch._validate_allocation_narrative(candidate_text, raw_payload)
-
-        if val_res.numerical_fidelity_verified and val_res.passed:
-            self._bus["final_answer"] = candidate_text
-            if iteration > 1:
-                self._bus["self_corrected_by_critic_loop"] = True
-                _emit_activity(self._bus, "♻️", f"Critic passed self-corrected prose (iteration {iteration}/{self._max_iterations})")
-                self._bus["stages"].append(
-                    _stage_dict(
-                        "4. Critic-Refiner Loop (ADK LoopAgent)",
-                        "SELF_CORRECTED",
-                        f"Self-corrected in LoopAgent (iteration {iteration}/{self._max_iterations}): Critic caught earlier LLM drift and ExecutiveRefinerAgent rewrote 100%-verified prose!",
-                        t0,
-                    )
-                )
-            else:
-                _emit_activity(self._bus, "✅", "Critic verified 100% of numbers on iteration 1")
+            # Transparency / Macro Specialist responses pass cleanly without numeric JSON math audit
+            if last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context"):
+                critic_span.set_attribute("critic.decision", "PASS")
+                critic_span.set_attribute("critic.iteration", 1)
+                self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+                _emit_activity(self._bus, "✅", f"Critic verified live `{last_tool}` metadata (NIST AI 600-1)")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
                         "PASS",
-                        f"Verified on iteration 1: 100% of dollar & unit figures matched raw engine JSON.",
+                        f"Grounded in live `{last_tool}` system metadata (NIST AI 600-1 transparency).",
                         t0,
                     )
                 )
-            self._bus["stages"].append(
-                _stage_dict(
-                    "5. Human-in-the-Loop Approval",
-                    "PASS",
-                    "Read-only recommendation verified and ready for human sign-off.",
-                    t0,
+                self._bus["stages"].append(
+                    _stage_dict("5. Human-in-the-Loop Approval", "PASS", "Live System / Model Card delivered transparently.", t0)
                 )
+                yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+                return
+
+            if last_status and last_status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
+                critic_span.set_attribute("critic.decision", "SKIPPED")
+                critic_span.set_attribute("critic.iteration", 0)
+                # Propagate exact denial or escalation summary cleanly
+                if last_status == DecisionStatus.DENIED_PERMISSION.value:
+                    errs = self._bus.get("validator_failures", [])
+                    self._bus["final_answer"] = f"Access denied for `{last_tool}`: {'; '.join(errs)}"
+                elif last_orch and last_orch.get("narrative_summary"):
+                    self._bus["final_answer"] = last_orch["narrative_summary"]
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=self._bus.get("final_answer", ""))]),
+                    actions=EventActions(escalate=True),
+                )
+                return
+
+            if not last_orch or not last_orch.get("raw_tool_payload"):
+                critic_span.set_attribute("critic.decision", "SKIPPED")
+                critic_span.set_attribute("critic.iteration", 0)
+                if not self._bus.get("tool_calls_log"):
+                    self._bus["last_status"] = DecisionStatus.ESCALATE_MISSING_INPUTS.value
+                    self._bus["stages"].append(
+                        _stage_dict(
+                            "2. Coordinator -> Specialist Delegation",
+                            "ESCALATED",
+                            "Coordinator declined to call a specialist (clarification / missing info).",
+                            t0,
+                        )
+                    )
+                yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+                return
+
+            # Track Critic-Refiner loop iteration (1-based)
+            iteration = int(self._bus.get("critic_iterations", 0)) + 1
+            self._bus["critic_iterations"] = iteration
+            critic_span.set_attribute("critic.iteration", iteration)
+            _emit_activity(self._bus, "🔍", f"Critic auditing draft vs. verified engine JSON (iteration {iteration}/{self._max_iterations})...")
+
+            # Determine candidate prose to audit (on iteration 1, optional simulated hallucination test)
+            if iteration == 1 and self._simulate_hallucination:
+                candidate_text = "Based on our estimate, the landed unit cost is $999.99 per unit (range $850.00–$1,100.00)."
+            else:
+                candidate_text = str(self._bus.get("draft_answer") or "").strip()
+
+            if iteration == 1:
+                self._bus["raw_llm_summary"] = candidate_text
+
+            raw_payload = last_orch["raw_tool_payload"]
+            if last_tool == "estimate_garment_landed_cost":
+                val_res = self._orch._validate_costing_narrative(candidate_text, raw_payload)
+            else:
+                val_res = self._orch._validate_allocation_narrative(candidate_text, raw_payload)
+
+            if val_res.numerical_fidelity_verified and val_res.passed:
+                self._bus["final_answer"] = candidate_text
+                if iteration > 1:
+                    critic_span.set_attribute("critic.decision", "SELF_CORRECTED")
+                    self._bus["self_corrected_by_critic_loop"] = True
+                    _emit_activity(self._bus, "♻️", f"Critic passed self-corrected prose (iteration {iteration}/{self._max_iterations})")
+                    self._bus["stages"].append(
+                        _stage_dict(
+                            "4. Critic-Refiner Loop (ADK LoopAgent)",
+                            "SELF_CORRECTED",
+                            f"Self-corrected in LoopAgent (iteration {iteration}/{self._max_iterations}): Critic caught earlier LLM drift and ExecutiveRefinerAgent rewrote 100%-verified prose!",
+                            t0,
+                        )
+                    )
+                else:
+                    critic_span.set_attribute("critic.decision", "PASS")
+                    _emit_activity(self._bus, "✅", "Critic verified 100% of numbers on iteration 1")
+                    self._bus["stages"].append(
+                        _stage_dict(
+                            "4. Critic-Refiner Loop (ADK LoopAgent)",
+                            "PASS",
+                            f"Verified on iteration 1: 100% of dollar & unit figures matched raw engine JSON.",
+                            t0,
+                        )
+                    )
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "5. Human-in-the-Loop Approval",
+                        "PASS",
+                        "Read-only recommendation verified and ready for human sign-off.",
+                        t0,
+                    )
+                )
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=candidate_text)]),
+                    actions=EventActions(escalate=True),
+                )
+                return
+
+            # Numerical mismatch caught!
+            self._bus["hallucination_caught"] = True
+            self._bus["validator_failures"] = val_res.failures
+            critic_span.set_attribute("critic.failures", list(val_res.failures))
+
+            # Only fail safe after exhausting max_iterations (so even injected hallucinations test live self-correction!)
+            if iteration >= self._max_iterations:
+                critic_span.set_attribute("critic.decision", "FAIL_SAFE")
+                if self._simulate_hallucination:
+                    self._bus["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
+                safe_text = (
+                    f"[ADK Critic-Refiner Loop caught LLM numerical drift after {iteration} check(s) and protected output] "
+                    f"{last_orch['narrative_summary']}"
+                )
+                self._bus["final_answer"] = safe_text
+                _emit_activity(self._bus, "🚨", f"Critic fail-safe substituted verified summary after {iteration} check(s)")
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "4. Critic-Refiner Loop (ADK LoopAgent)",
+                        "CAUGHT_HALLUCINATION",
+                        f"Blocked numerical drift ({'; '.join(val_res.failures)}) — substituted 100%-verified engine summary.",
+                        t0,
+                    )
+                )
+                self._bus["stages"].append(
+                    _stage_dict(
+                        "5. Human-in-the-Loop Approval",
+                        "ESCALATED",
+                        "Delivered verified deterministic summary; human review required.",
+                        t0,
+                    )
+                )
+                yield Event(
+                    invocation_id=ctx.invocation_id,
+                    author=self.name,
+                    content=types.Content(role="model", parts=[types.Part(text=safe_text)]),
+                    actions=EventActions(escalate=True),
+                )
+                return
+
+            # Otherwise: hand structured critique to ExecutiveRefinerAgent for autonomous self-correction!
+            critic_span.set_attribute("critic.decision", "DRIFT_CAUGHT")
+            compact_json = (
+                {
+                    "point_estimate_usd": raw_payload.get("point_estimate_usd"),
+                    "lower_bound_p10_usd": raw_payload.get("lower_bound_p10_usd"),
+                    "upper_bound_p90_usd": raw_payload.get("upper_bound_p90_usd"),
+                    "domestic_us_comparison_usd": raw_payload.get("domestic_us_comparison_usd"),
+                    "hts_code": raw_payload.get("hts_code"),
+                    "effective_tariff_pct": raw_payload.get("effective_tariff_pct"),
+                    "breakdown": raw_payload.get("breakdown"),
+                }
+                if last_tool == "estimate_garment_landed_cost"
+                else {
+                    "network_name": raw_payload.get("network_name"),
+                    "total_allocated_units": raw_payload.get("total_allocated_units"),
+                    "total_available_supply": raw_payload.get("total_available_supply"),
+                    "optimized_stockout_rate_pct": raw_payload.get("optimized_stockout_rate_pct"),
+                    "baseline_stockout_rate_pct": raw_payload.get("baseline_stockout_rate_pct"),
+                    "optimized_excess_units": raw_payload.get("optimized_excess_units"),
+                    "baseline_excess_units": raw_payload.get("baseline_excess_units"),
+                    "optimized_net_margin_usd": raw_payload.get("optimized_net_margin_usd"),
+                    "margin_improvement_pct": raw_payload.get("margin_improvement_pct"),
+                }
             )
+            critique_msg = (
+                f"CRITIC AUDIT FAILED (Iteration {iteration}/{self._max_iterations}): "
+                f"{'; '.join(val_res.failures)}\n"
+                f"Your previous draft was:\n{candidate_text}\n\n"
+                f"Verified Raw Engine JSON (copy exact numbers verbatim):\n{json.dumps(compact_json, indent=2)}\n\n"
+                f"Rewrite the 2–3 sentence summary fixing every number."
+            )
+            _emit_activity(self._bus, "🚨", f"Critic caught drift (iter {iteration}/{self._max_iterations}) — handing to ExecutiveRefinerAgent")
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
-                content=types.Content(role="model", parts=[types.Part(text=candidate_text)]),
-                actions=EventActions(escalate=True),
+                content=types.Content(role="user", parts=[types.Part(text=critique_msg)]),
+                actions=EventActions(state_delta={"critic_feedback": critique_msg}),
             )
-            return
-
-        # Numerical mismatch caught!
-        self._bus["hallucination_caught"] = True
-        self._bus["validator_failures"] = val_res.failures
-
-        # Only fail safe after exhausting max_iterations (so even injected hallucinations test live self-correction!)
-        if iteration >= self._max_iterations:
-            if self._simulate_hallucination:
-                self._bus["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
-            safe_text = (
-                f"[ADK Critic-Refiner Loop caught LLM numerical drift after {iteration} check(s) and protected output] "
-                f"{last_orch['narrative_summary']}"
-            )
-            self._bus["final_answer"] = safe_text
-            _emit_activity(self._bus, "🚨", f"Critic fail-safe substituted verified summary after {iteration} check(s)")
-            self._bus["stages"].append(
-                _stage_dict(
-                    "4. Critic-Refiner Loop (ADK LoopAgent)",
-                    "CAUGHT_HALLUCINATION",
-                    f"Blocked numerical drift ({'; '.join(val_res.failures)}) — substituted 100%-verified engine summary.",
-                    t0,
-                )
-            )
-            self._bus["stages"].append(
-                _stage_dict(
-                    "5. Human-in-the-Loop Approval",
-                    "ESCALATED",
-                    "Delivered verified deterministic summary; human review required.",
-                    t0,
-                )
-            )
-            yield Event(
-                invocation_id=ctx.invocation_id,
-                author=self.name,
-                content=types.Content(role="model", parts=[types.Part(text=safe_text)]),
-                actions=EventActions(escalate=True),
-            )
-            return
-
-        # Otherwise: hand structured critique to ExecutiveRefinerAgent for autonomous self-correction!
-        compact_json = (
-            {
-                "point_estimate_usd": raw_payload.get("point_estimate_usd"),
-                "lower_bound_p10_usd": raw_payload.get("lower_bound_p10_usd"),
-                "upper_bound_p90_usd": raw_payload.get("upper_bound_p90_usd"),
-                "domestic_us_comparison_usd": raw_payload.get("domestic_us_comparison_usd"),
-                "hts_code": raw_payload.get("hts_code"),
-                "effective_tariff_pct": raw_payload.get("effective_tariff_pct"),
-                "breakdown": raw_payload.get("breakdown"),
-            }
-            if last_tool == "estimate_garment_landed_cost"
-            else {
-                "network_name": raw_payload.get("network_name"),
-                "total_allocated_units": raw_payload.get("total_allocated_units"),
-                "total_available_supply": raw_payload.get("total_available_supply"),
-                "optimized_stockout_rate_pct": raw_payload.get("optimized_stockout_rate_pct"),
-                "baseline_stockout_rate_pct": raw_payload.get("baseline_stockout_rate_pct"),
-                "optimized_excess_units": raw_payload.get("optimized_excess_units"),
-                "baseline_excess_units": raw_payload.get("baseline_excess_units"),
-                "optimized_net_margin_usd": raw_payload.get("optimized_net_margin_usd"),
-                "margin_improvement_pct": raw_payload.get("margin_improvement_pct"),
-            }
-        )
-        critique_msg = (
-            f"CRITIC AUDIT FAILED (Iteration {iteration}/{self._max_iterations}): "
-            f"{'; '.join(val_res.failures)}\n"
-            f"Your previous draft was:\n{candidate_text}\n\n"
-            f"Verified Raw Engine JSON (copy exact numbers verbatim):\n{json.dumps(compact_json, indent=2)}\n\n"
-            f"Rewrite the 2–3 sentence summary fixing every number."
-        )
-        _emit_activity(self._bus, "🚨", f"Critic caught drift (iter {iteration}/{self._max_iterations}) — handing to ExecutiveRefinerAgent")
-        yield Event(
-            invocation_id=ctx.invocation_id,
-            author=self.name,
-            content=types.Content(role="user", parts=[types.Part(text=critique_msg)]),
-            actions=EventActions(state_delta={"critic_feedback": critique_msg}),
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -658,6 +685,7 @@ class ADKSupplyChainAgentRunner:
         self.api_key = api_key
         self._litellm = _make_litellm_model(model=model, base_url=base_url, api_key=api_key)
         self.session_service = session_service or InMemorySessionService()
+        setup_otel_tracing()
 
     def _build_multi_agent_workflow(
         self,
@@ -1014,10 +1042,26 @@ class ADKSupplyChainAgentRunner:
         isolated = InMemorySessionService()
         prev_svc = self.session_service
         self.session_service = isolated
+        trace_id = ""
         try:
-            final_text, sid = asyncio.run(self._run_workflow_async(raw_agent, "eval-unguarded", user_prompt))
+            with get_tracer().start_as_current_span("supply_chain.agent_turn") as root_span:
+                trace_id = format(root_span.get_span_context().trace_id, "032x")
+                root_span.set_attribute("supply_chain.mode", "unguarded_adk_llm")
+                root_span.set_attribute("supply_chain.user_role", "none (unguarded)")
+                root_span.set_attribute("gen_ai.request.model", self.model)
+                root_span.set_attribute("supply_chain.user_prompt", user_prompt)
+                try:
+                    final_text, sid = asyncio.run(self._run_workflow_async(raw_agent, "eval-unguarded", user_prompt))
+                except Exception as exc:
+                    root_span.record_exception(exc)
+                    root_span.set_status(Status(StatusCode.ERROR, str(exc)))
+                    raise
+                root_span.set_attribute("supply_chain.session_id", sid)
+                root_span.set_attribute("supply_chain.final_status", "unguarded_raw_llm_output")
+                root_span.set_status(Status(StatusCode.OK))
         finally:
             self.session_service = prev_svc
+        otel_span_count = len(get_trace_spans(trace_id)) if trace_id else 0
         elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
         return AgentTurnResult(
             mode="unguarded_adk_llm",
@@ -1037,6 +1081,8 @@ class ADKSupplyChainAgentRunner:
                     latency_ms=elapsed,
                 )
             ],
+            trace_id=trace_id,
+            otel_span_count=otel_span_count,
             total_latency_ms=elapsed,
         )
 
@@ -1081,14 +1127,38 @@ class ADKSupplyChainAgentRunner:
             simulate_hallucination=simulate_hallucination,
             simulate_tool_error=simulate_tool_error,
         )
-        stream_text, sid = asyncio.run(
-            self._run_workflow_async(
-                agent=workflow,
-                user_id=user.user_id,
-                user_prompt=user_prompt,
-                session_id=session_id,
-            )
-        )
+        trace_id = ""
+        with get_tracer().start_as_current_span("supply_chain.agent_turn") as root_span:
+            trace_id = format(root_span.get_span_context().trace_id, "032x")
+            root_span.set_attribute("supply_chain.mode", "governed_google_adk_multi_agent")
+            root_span.set_attribute("supply_chain.user_role", user.role.value)
+            root_span.set_attribute("supply_chain.session_id", str(session_id or ""))
+            root_span.set_attribute("gen_ai.request.model", self.model)
+            root_span.set_attribute("supply_chain.user_prompt", user_prompt)
+            try:
+                stream_text, sid = asyncio.run(
+                    self._run_workflow_async(
+                        agent=workflow,
+                        user_id=user.user_id,
+                        user_prompt=user_prompt,
+                        session_id=session_id,
+                    )
+                )
+            except Exception as exc:
+                root_span.record_exception(exc)
+                root_span.set_status(Status(StatusCode.ERROR, str(exc)))
+                raise
+            final_status = str(bus.get("last_status") or DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value)
+            root_span.set_attribute("supply_chain.session_id", sid)
+            root_span.set_attribute("supply_chain.final_status", final_status)
+            root_span.set_attribute("supply_chain.specialist", str(bus.get("specialist_agent_invoked") or ""))
+            root_span.set_attribute("supply_chain.tool", str(bus.get("last_tool_name") or ""))
+            root_span.set_attribute("supply_chain.critic_iterations", int(bus.get("critic_iterations", 0)))
+            root_span.set_attribute("supply_chain.self_corrected", bool(bus.get("self_corrected_by_critic_loop", False)))
+            root_span.set_attribute("supply_chain.hallucination_caught", bool(bus.get("hallucination_caught", False)))
+            root_span.set_status(Status(StatusCode.OK))
+
+        otel_span_count = len(get_trace_spans(trace_id)) if trace_id else 0
         elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
         stages = [PipelineStageTrace(**s) for s in bus.get("stages", [])]
         final_answer = bus.get("final_answer") or stream_text
@@ -1098,7 +1168,7 @@ class ADKSupplyChainAgentRunner:
             model_name=self.model,
             user_role=user.role.value,
             user_prompt=user_prompt,
-            final_status=str(bus.get("last_status") or DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value),
+            final_status=final_status,
             final_answer=final_answer,
             session_id=sid,
             specialist_agent_invoked=bus.get("specialist_agent_invoked"),
@@ -1114,5 +1184,7 @@ class ADKSupplyChainAgentRunner:
             system_card_payload=bus.get("system_card_payload"),
             stages=stages,
             activity_log=list(bus.get("activity_log") or []),
+            trace_id=trace_id,
+            otel_span_count=otel_span_count,
             total_latency_ms=elapsed,
         )
