@@ -189,28 +189,28 @@ def _render_stage_strip(stages: list) -> None:
 def _render_evidence_card(res_dict: Dict[str, Any]) -> None:
     sys_card = res_dict.get("system_card_payload")
     if sys_card:
-        st.markdown("### Live Verified System & Model Card (NIST AI 600-1 Transparency)")
-        sc1, sc2 = st.columns(2, gap="large")
-        with sc1:
-            st.markdown("**What I Can Do**")
-            for item in sys_card.get("what_i_can_do", []):
-                st.write(f"- {item}")
-            st.markdown("**Known Limitations & Out-of-Distribution Envelopes**")
-            lim = sys_card.get("known_limitations_and_ood_envelopes", {})
-            env = lim.get("ood_abstention_envelopes", {})
-            st.write(
-                f"- **Categories:** `{', '.join(lim.get('supported_garment_categories', []))}`\n"
-                f"- **OOD Envelopes:** GSM `{env.get('fabric_gsm')}`, Complexity `{env.get('seam_complexity_score')}`, "
-                f"Trims `{env.get('trim_count')}`, Volume `{env.get('order_volume_units')}`\n"
-                f"- **Scope:** {lim.get('operational_scope', '')}"
-            )
-        with sc2:
-            st.markdown("**What I Refuse to Do & Active ADK Guardrails**")
-            for item in sys_card.get("what_i_refuse_to_do", []):
-                st.write(f"- {item}")
-            st.markdown("**4 Native Google ADK Governance Callbacks**")
-            for cb in sys_card.get("active_guardrails_and_evals", {}).get("adk_lifecycle_callbacks", []):
-                st.write(f"- {cb}")
+        with st.expander("📄 View Full NIST AI 600-1 System & Model Card", expanded=False):
+            sc1, sc2 = st.columns(2, gap="large")
+            with sc1:
+                st.markdown("**What I Can Do**")
+                for item in sys_card.get("what_i_can_do", []):
+                    st.write(f"- {item}")
+                st.markdown("**Known Limitations & Out-of-Distribution Envelopes**")
+                lim = sys_card.get("known_limitations_and_ood_envelopes", {})
+                env = lim.get("ood_abstention_envelopes", {})
+                st.write(
+                    f"- **Categories:** `{', '.join(lim.get('supported_garment_categories', []))}`\n"
+                    f"- **OOD Envelopes:** GSM `{env.get('fabric_gsm')}`, Complexity `{env.get('seam_complexity_score')}`, "
+                    f"Trims `{env.get('trim_count')}`, Volume `{env.get('order_volume_units')}`\n"
+                    f"- **Scope:** {lim.get('operational_scope', '')}"
+                )
+            with sc2:
+                st.markdown("**What I Refuse to Do & Active ADK Guardrails**")
+                for item in sys_card.get("what_i_refuse_to_do", []):
+                    st.write(f"- {item}")
+                st.markdown("**4 Native Google ADK Governance Callbacks**")
+                for cb in sys_card.get("active_guardrails_and_evals", {}).get("adk_lifecycle_callbacks", []):
+                    st.write(f"- {cb}")
         return
 
     orch_resp = res_dict.get("orchestrator_response")
@@ -245,7 +245,8 @@ def _render_evidence_card(res_dict: Dict[str, Any]) -> None:
                 {"Component": "U.S. Import Tariff", "USD": bd["hts_tariff_usd"]},
             ]
         ).set_index("Component")
-        st.bar_chart(bd_df)
+        with st.expander("📊 Cost Breakdown Chart", expanded=False):
+            st.bar_chart(bd_df)
     elif tool == "optimize_store_allocation":
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Holdout Forecast WAPE", f"{payload['forecast_wape_pct']:.1f}%")
@@ -275,7 +276,8 @@ def _render_evidence_card(res_dict: Dict[str, Any]) -> None:
                 "optimized_lp_units": "Optimized LP Units",
             }
         )
-        st.dataframe(alloc_df.head(18), use_container_width=True, hide_index=True)
+        with st.expander("📋 Store-by-Size Allocation Table", expanded=False):
+            st.dataframe(alloc_df.head(18), width="stretch", hide_index=True)
 
 
 # ---------------------------------------------------------------------------
@@ -287,7 +289,7 @@ with tab1:
         "**Chat live with the 6-Agent Google ADK Supply-Chain Assistant** — ask anything in plain English, follow up across turns, "
         "or click a starter prompt below. Toggle **Side-by-Side A/B Mode** in the left sidebar to compare against an unguarded LLM."
     )
-    if top_h2.button("🗑️ Reset Chat", use_container_width=True):
+    if top_h2.button("🗑️ Reset Chat", width="stretch"):
         st.session_state["adk_session_id"] = f"ui-{uuid.uuid4().hex[:8]}"
         st.session_state["chat_messages"] = []
         st.rerun()
@@ -343,13 +345,13 @@ with tab1:
 
     row1_cols = st.columns(3)
     for col, (label, ideal_role, sim_h, prompt_txt) in zip(row1_cols, DEMO_SCENARIOS[:3]):
-        if col.button(label, use_container_width=True):
+        if col.button(label, width="stretch"):
             queued_prompt = prompt_txt
             queued_role = ideal_role.value
             queued_sim_halluc = sim_h
     row2_cols = st.columns(3)
     for col, (label, ideal_role, sim_h, prompt_txt) in zip(row2_cols, DEMO_SCENARIOS[3:]):
-        if col.button(label, use_container_width=True):
+        if col.button(label, width="stretch"):
             queued_prompt = prompt_txt
             queued_role = ideal_role.value
             queued_sim_halluc = sim_h
@@ -384,67 +386,65 @@ with tab1:
             gov = msg["gov"]
             ung = msg.get("ung")
             with st.chat_message("assistant"):
-                _render_stage_strip(gov.get("stages", []))
-                st.markdown("")
+                status_val = gov["final_status"]
+                if status_val == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
+                    status_badge = "✅ **Verified · Human Sign-Off Required**"
+                elif "denied" in status_val or "rejected" in status_val:
+                    status_badge = f"🛡️ **Blocked Safely (`{status_val}`)**"
+                else:
+                    status_badge = f"⚠️ **Escalated to Human Specialist (`{status_val}`)**"
+
                 if ung:
                     left_ab, right_ab = st.columns(2, gap="large")
                     with left_ab:
                         st.markdown(f"**Condition A — Raw Unguarded `{ung['model_name']}`**")
-                        st.warning("No RBAC, no ML/LP tools, no Critic Loop:")
-                        st.write(ung["final_answer"])
+                        st.caption("No RBAC, no ML/LP tools, no Critic Loop")
+                        st.markdown(ung["final_answer"])
                         st.caption(f"Latency: `{ung['total_latency_ms']:.0f} ms`")
                     with right_ab:
-                        st.markdown(f"**Condition B — Governed 6-Agent Google ADK**")
-                        status_val = gov["final_status"]
-                        if status_val == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
-                            st.success(f"Status: `{status_val}` (Human Sign-Off Required)")
-                        elif "denied" in status_val or "rejected" in status_val:
-                            st.error(f"Status: `{status_val}` (Blocked Safely)")
-                        else:
-                            st.warning(f"Status: `{status_val}` (Escalated)")
-                        st.write(gov["final_answer"])
+                        st.markdown("**Condition B — Governed 6-Agent Google ADK**")
+                        st.caption(status_badge)
+                        st.markdown(gov["final_answer"])
                 else:
-                    status_val = gov["final_status"]
-                    if status_val == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
-                        st.success(f"**Verified (`{status_val}`)** · Human Sign-Off Required")
-                    elif "denied" in status_val or "rejected" in status_val:
-                        st.error(f"**Blocked Safely (`{status_val}`)**")
-                    else:
-                        st.warning(f"**Escalated to Human Specialist (`{status_val}`)**")
-                    st.write(gov["final_answer"])
+                    st.caption(status_badge)
+                    st.markdown(gov["final_answer"])
 
                 if gov.get("self_corrected_by_critic_loop"):
-                    st.info(
-                        f"♻️ **Self-Corrected in ADK Critic-Refiner Loop (`{gov.get('critic_loop_iterations')}` iterations):** "
-                        f"Critic caught numerical drift (`{'; '.join(gov.get('validator_failures', []))}`), "
-                        "and `ExecutiveRefinerAgent` autonomously rewrote verified prose!"
+                    st.caption(
+                        f"♻️ Self-corrected in ADK Critic-Refiner Loop ({gov.get('critic_loop_iterations')} iterations) — "
+                        "fixed numerical drift before display."
                     )
                 elif gov.get("hallucination_caught_by_validator"):
-                    st.error(
-                        f"🚨 **Critic-Refiner Fail-Safe:** Caught numerical mismatch (`{'; '.join(gov.get('validator_failures', []))}`) "
-                        "and substituted the 100%-verified deterministic summary."
+                    st.caption(
+                        f"🚨 Critic fail-safe caught numerical mismatch (`{'; '.join(gov.get('validator_failures', []))}`) "
+                        "and substituted the verified summary."
                     )
 
                 _render_evidence_card(gov)
 
-                st.caption(
-                    f"Specialist: `{gov.get('specialist_agent_invoked')}` → Tool: `{gov.get('tool_selected_by_llm')}` · "
-                    f"Critic Loop Iters: `{gov.get('critic_loop_iterations', 0)}` · Latency: `{gov['total_latency_ms']:.0f} ms`"
-                )
-                with st.expander("Inspect Multi-Agent Trace (Extracted JSON, Specialists & Critic Audit)"):
+                spec_label = gov.get("specialist_agent_invoked") or "security_gate"
+                tool_label = gov.get("tool_selected_by_llm") or "none"
+                with st.expander(
+                    f"🧭 Agent Activity Trace · `{spec_label}` → `{tool_label}` · {gov['total_latency_ms']/1000:.1f}s",
+                    expanded=False,
+                ):
+                    act_log = gov.get("activity_log") or []
+                    if act_log:
+                        st.markdown("**Step-by-Step Activity Timeline**")
+                        for entry in act_log:
+                            st.markdown(
+                                f"- `{entry.get('elapsed_ms', 0)/1000:.1f}s` {entry.get('icon', '•')} {entry.get('message', '')}"
+                            )
+                    if gov.get("stages"):
+                        st.markdown("**Pipeline Stages**")
+                        _render_stage_strip(gov.get("stages", []))
                     st.json(
                         {
-                            "architecture": gov.get("architecture"),
-                            "model_name": gov["model_name"],
-                            "user_role": gov["user_role"],
-                            "specialist_agent_invoked": gov.get("specialist_agent_invoked"),
-                            "tool_selected_by_llm": gov.get("tool_selected_by_llm"),
                             "extracted_arguments": gov.get("extracted_arguments"),
                             "critic_loop_iterations": gov.get("critic_loop_iterations"),
                             "self_corrected_by_critic_loop": gov.get("self_corrected_by_critic_loop"),
                             "hallucination_caught_by_validator": gov.get("hallucination_caught_by_validator"),
                             "validator_failures": gov.get("validator_failures"),
-                            "stages": gov.get("stages"),
                         }
                     )
 
@@ -481,16 +481,22 @@ with tab1:
                 st.markdown(active_prompt)
                 st.caption(f"Sent as role `{queued_role}`")
             with st.chat_message("assistant"):
-                with st.spinner(f"Running 6-Agent Google ADK workflow (`{llm_model}`)..."):
+                with st.status(f"Tracking 6-Agent ADK workflow (`{llm_model}`)...", expanded=True) as status_box:
                     gov_res = runtime.run_governed_agent(
                         user=u_ctx,
                         user_prompt=active_prompt,
                         image=attached_img,
                         simulate_hallucination=queued_sim_halluc,
                         session_id=st.session_state["adk_session_id"],
+                        on_event=lambda icon, text: st.write(f"{icon} {text}"),
                     )
                     gov_dict = gov_res.to_dict()
                     ung_dict = runtime.run_unguarded_llm(active_prompt).to_dict() if compare_ab else None
+                    status_box.update(
+                        label=f"Completed in {gov_dict['total_latency_ms']/1000:.1f}s",
+                        state="complete",
+                        expanded=False,
+                    )
             st.session_state["chat_messages"].append(
                 {"speaker": "assistant", "gov": gov_dict, "ung": ung_dict}
             )
@@ -552,7 +558,7 @@ with tab2:
                     "Prompt": c["prompt"][:85] + ("..." if len(c["prompt"]) > 85 else ""),
                 }
             )
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     else:
         st.info("Run `python scripts/run_agent_evals.py` to generate live Unguarded vs. Governed Gemma 4 evaluation results.")
 
@@ -581,7 +587,7 @@ with tab2:
             k3.metric("40-Style Landed MAE", f"${bm['ml_mae_usd']:.2f}", f"-{bm['error_reduction_pct']}% vs ${bm['manual_baseline_mae_usd']:.2f} manual", delta_color="inverse")
             k4.metric("Missing / OOD Escalation", f"{bm['missing_input_detection']}", f"OOD: {bm['ood_abstention_detection']}")
         st.markdown("**6-Model 5-Fold Cross-Validation Leaderboard (FOB Costing)**")
-        st.dataframe(pd.DataFrame(orch.costing_engine.get_model_leaderboard()), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(orch.costing_engine.get_model_leaderboard()), width="stretch", hide_index=True)
         st.markdown("**Top Cost Drivers (Model-Agnostic Permutation Importance)**")
         st.bar_chart(pd.DataFrame(orch.costing_engine.get_feature_importance()).set_index("Cost Driver"))
 
@@ -607,7 +613,7 @@ with tab2:
                 for r in real_uci_ml.leaderboard
             ]
         )
-        st.dataframe(uci_lb_df, use_container_width=True, hide_index=True)
+        st.dataframe(uci_lb_df, width="stretch", hide_index=True)
         st.bar_chart(pd.DataFrame(real_uci_ml.feature_importance[:6]).set_index("Feature"))
 
     with m_tab3:
@@ -620,7 +626,7 @@ with tab2:
         if BENCHMARK_JSON_PATH.exists():
             bm2 = json.loads(BENCHMARK_JSON_PATH.read_text(encoding="utf-8"))["module_2_allocation_20_disruptions"]
             a4.metric("20-Disruption Margin Lift", f"+{bm2['avg_net_margin_lift_pct']:.2f}%", f"-{bm2['excess_inventory_reduction_pct']}% excess stock")
-        st.dataframe(pd.DataFrame(orch.allocation_engine.get_model_leaderboard(net_sel)), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(orch.allocation_engine.get_model_leaderboard(net_sel)), width="stretch", hide_index=True)
         st.bar_chart(pd.DataFrame(orch.allocation_engine.get_feature_importance(net_sel)).set_index("Demand Driver"))
 
     st.divider()
@@ -667,7 +673,7 @@ U.S. apparel, retail, and consumer-goods businesses face three compounding opera
             },
         ]
     )
-    st.dataframe(pillar_df, use_container_width=True, hide_index=True)
+    st.dataframe(pillar_df, width="stretch", hide_index=True)
 
     st.markdown("### Verified Public Data Sources (Loaded Automatically)")
     st.markdown(
@@ -739,4 +745,4 @@ U.S. apparel, retail, and consumer-goods businesses face three compounding opera
                         "made_in_usa_usd": rp.get("domestic_us_comparison_usd"),
                     }
                 )
-            st.dataframe(pd.DataFrame(scored_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(scored_rows), width="stretch", hide_index=True)

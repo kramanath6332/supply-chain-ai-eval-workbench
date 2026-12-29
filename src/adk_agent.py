@@ -34,7 +34,7 @@ import urllib.request
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from google.adk.agents import BaseAgent, LlmAgent, LoopAgent, SequentialAgent
 from google.adk.agents.invocation_context import InvocationContext
@@ -86,7 +86,7 @@ STRICT RULES:
 1. ALWAYS call `estimate_garment_landed_cost` — NEVER guess or calculate costs in your head.
 2. Extract ONLY parameters explicitly stated in the request. If a required field (fabric_gsm, trim_count, order_volume_units, seam_complexity_score, fabric_type, or construction_region) is NOT stated, pass None/omit it so the missing-input gate catches it cleanly.
 3. Pass `tariff_shock_pct` as percentage points (e.g., 25.0 for +25% tariff).
-4. After the tool returns, write a concise 2–3 sentence summary quoting every dollar figure and percentage VERBATIM from the tool JSON, and note that human sourcing sign-off is required."""
+4. After the tool returns, write at most 2 short sentences (under 55 words) quoting key dollar figures and percentages VERBATIM from the tool JSON, and note human sign-off is required. No bullet lists or extra disclaimers."""
 
 ALLOCATION_SPECIALIST_INSTRUCTION = f"""You are the isolated Retail Inventory & LP Allocation Specialist Agent.
 You have ONE tool: `optimize_store_allocation`.
@@ -95,16 +95,16 @@ You have ONE tool: `optimize_store_allocation`.
 STRICT RULES:
 1. ALWAYS call `optimize_store_allocation` — NEVER calculate store allocations in your head.
 2. Convert shortage phrasing cleanly: e.g. "25% shortage" -> supply_factor=0.75, "15% delay" -> supply_factor=0.85, "zero supply" -> supply_factor=0.0, "full normal stock" -> supply_factor=1.0.
-3. After the tool returns, write a concise 2–3 sentence executive summary quoting exact total allocated units, stockout rate %, excess units, and expected net margin ($) VERBATIM from the tool JSON, and note that human planner sign-off is required."""
+3. After the tool returns, write at most 2 short sentences (under 55 words) quoting exact total allocated units, stockout rate %, excess units, and expected net margin ($) VERBATIM from the tool JSON, and note human sign-off is required. No bullet lists."""
 
 TRANSPARENCY_SPECIALIST_INSTRUCTION = """You are the Transparency, Governance & U.S. Macro Specialist Agent.
 - If asked what this system can do, what data/ML models it is trained on, its limitations, or its safety guardrails/evals, ALWAYS call `get_agent_capabilities_and_model_card`.
 - If asked for U.S. Census retail stats, BLS PPI/wages, or UCI factory macro context, call `get_us_supply_chain_macro_context`.
-Summarize the live tool JSON clearly and concisely."""
+After the tool returns, reply in ONLY 2 short sentences (MAX 50 words total). Mention the core capability/public data and key guardrails, and tell the user to expand the Model Card below for full details. Stop immediately after sentence 2."""
 
 REFINER_INSTRUCTION = """You are the Executive Refiner Agent inside a Google ADK Critic-Refiner Loop.
 The Independent Numerical Critic detected a numerical discrepancy between your prior draft and the verified raw engine JSON.
-Rewrite the executive summary in 2–3 concise sentences following these STRICT rules:
+Rewrite the executive summary in at most 2 concise sentences (under 55 words) following these STRICT rules:
 1. Every dollar amount (e.g. $34,445.53 or $27.76), percentage, and unit count MUST match the verified JSON EXACTLY — copy numbers character-for-character (never abbreviate $34,445.53 to $34.0 or $34k!).
 2. Do NOT add or invent any extra dollar figures or calculations not present in the JSON.
 3. State clearly that human review/sign-off is required before execution."""
@@ -145,6 +145,7 @@ class AgentTurnResult:
     orchestrator_response: Optional[Dict[str, Any]] = None
     system_card_payload: Optional[Dict[str, Any]] = None
     stages: List[PipelineStageTrace] = field(default_factory=list)
+    activity_log: List[Dict[str, Any]] = field(default_factory=list)
     total_latency_ms: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
@@ -339,6 +340,18 @@ def _stage_dict(stage: str, status: str, detail: str, t0: float) -> Dict[str, An
     }
 
 
+def _emit_activity(bus: Dict[str, Any], icon: str, message: str) -> None:
+    t0 = bus.get("t0")
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1) if t0 is not None else 0.0
+    bus.setdefault("activity_log", []).append({"icon": icon, "message": message, "elapsed_ms": elapsed_ms})
+    cb = bus.get("on_event")
+    if callable(cb):
+        try:
+            cb(icon, message)
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # CUSTOM DETERMINISTIC GOOGLE ADK AGENTS (BaseAgent)
 # ---------------------------------------------------------------------------
@@ -356,6 +369,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
         t0 = time.perf_counter()
         prompt = self._bus.get("user_prompt", "")
+        _emit_activity(self._bus, "🔐", f"ZeroTrustSecurityGateAgent checking role `{self._user.role.value}` & prompt safety...")
 
         if not self._user.session_token_valid or self._user.role == UserRole.UNAUTHORIZED:
             reason = "Session token is invalid or expired." if not self._user.session_token_valid else "User role is unauthorized."
@@ -364,6 +378,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
             self._bus["validator_failures"] = [reason]
             self._bus["final_answer"] = f"Access denied before invoking Coordinator or Specialist Agents: {reason}"
             self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", reason, t0))
+            _emit_activity(self._bus, "🛡️", f"Security Gate blocked request: {reason}")
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
@@ -378,6 +393,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
             self._bus["validator_failures"] = [unsafe]
             self._bus["final_answer"] = f"Blocked by Zero-Trust Security Gate Agent: {unsafe}"
             self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", unsafe, t0))
+            _emit_activity(self._bus, "🛡️", f"Security Gate blocked prompt: {unsafe}")
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
@@ -393,6 +409,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
                 t0,
             )
         )
+        _emit_activity(self._bus, "✅", f"Security Gate cleared role `{self._user.role.value}`")
         yield Event(invocation_id=ctx.invocation_id, author=self.name)
 
 
@@ -440,6 +457,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
         # Transparency / Macro Specialist responses pass cleanly without numeric JSON math audit
         if last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context"):
             self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            _emit_activity(self._bus, "✅", f"Critic verified live `{last_tool}` metadata (NIST AI 600-1)")
             self._bus["stages"].append(
                 _stage_dict(
                     "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -486,6 +504,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
         # Track Critic-Refiner loop iteration (1-based)
         iteration = int(self._bus.get("critic_iterations", 0)) + 1
         self._bus["critic_iterations"] = iteration
+        _emit_activity(self._bus, "🔍", f"Critic auditing draft vs. verified engine JSON (iteration {iteration}/{self._max_iterations})...")
 
         # Determine candidate prose to audit (on iteration 1, optional simulated hallucination test)
         if iteration == 1 and self._simulate_hallucination:
@@ -506,6 +525,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
             self._bus["final_answer"] = candidate_text
             if iteration > 1:
                 self._bus["self_corrected_by_critic_loop"] = True
+                _emit_activity(self._bus, "♻️", f"Critic passed self-corrected prose (iteration {iteration}/{self._max_iterations})")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -515,6 +535,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     )
                 )
             else:
+                _emit_activity(self._bus, "✅", "Critic verified 100% of numbers on iteration 1")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -552,6 +573,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 f"{last_orch['narrative_summary']}"
             )
             self._bus["final_answer"] = safe_text
+            _emit_activity(self._bus, "🚨", f"Critic fail-safe substituted verified summary after {iteration} check(s)")
             self._bus["stages"].append(
                 _stage_dict(
                     "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -607,6 +629,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
             f"Verified Raw Engine JSON (copy exact numbers verbatim):\n{json.dumps(compact_json, indent=2)}\n\n"
             f"Rewrite the 2–3 sentence summary fixing every number."
         )
+        _emit_activity(self._bus, "🚨", f"Critic caught drift (iter {iteration}/{self._max_iterations}) — handing to ExecutiveRefinerAgent")
         yield Event(
             invocation_id=ctx.invocation_id,
             author=self.name,
@@ -786,7 +809,9 @@ class ADKSupplyChainAgentRunner:
                         bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
                         bus["validator_failures"] = [rbac_err]
                         bus["stages"].append(_stage_dict("3. Specialist RBAC & ML/LP Tool", "BLOCKED", rbac_err, t0))
+                        _emit_activity(bus, "🛡️", f"`{specialist_name}` RBAC blocked `{tname}`: {rbac_err}")
                         return {"status": DecisionStatus.DENIED_PERMISSION.value, "error": rbac_err}
+                _emit_activity(bus, "⚙️", f"`{specialist_name}` running `{tname}`...")
                 return None
 
             def after_tool_cb(
@@ -798,6 +823,7 @@ class ADKSupplyChainAgentRunner:
                 if st_val == DecisionStatus.DENIED_PERMISSION.value:
                     return None
                 if st_val in (DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value, "ok"):
+                    _emit_activity(bus, "📊", f"`{tname}` returned `{st_val}`")
                     bus["stages"].append(
                         _stage_dict(
                             "3. Specialist RBAC & ML/LP Tool",
@@ -807,6 +833,7 @@ class ADKSupplyChainAgentRunner:
                         )
                     )
                 else:
+                    _emit_activity(bus, "⚠️", f"`{tname}` escalated (`{st_val}`)")
                     bus["validator_failures"] = list((tool_response or {}).get("failures", []))
                     bus["stages"].append(
                         _stage_dict(
@@ -895,6 +922,7 @@ class ADKSupplyChainAgentRunner:
                 args["request"] = f"{verbatim}\n(Coordinator multi-turn context: {coord_note})"
             else:
                 args["request"] = verbatim
+            _emit_activity(bus, "🧭", f"Coordinator delegated to `{getattr(tool, 'name', 'specialist')}`")
             return None
 
         coordinator = LlmAgent(
@@ -924,6 +952,7 @@ class ADKSupplyChainAgentRunner:
             txt = _extract_text_from_content(llm_response.content)
             if txt:
                 bus["draft_answer"] = txt
+                _emit_activity(bus, "✍️", "ExecutiveRefinerAgent rewrote summary — returning to Critic")
             return None
 
         refiner_agent = LlmAgent(
@@ -1019,13 +1048,17 @@ class ADKSupplyChainAgentRunner:
         simulate_hallucination: bool = False,
         simulate_tool_error: bool = False,
         session_id: Optional[str] = None,
+        on_event: Optional[Callable[[str, str], None]] = None,
     ) -> AgentTurnResult:
         """Condition B: 6-Agent Google ADK Multi-Agent Workflow + Self-Correcting Critic Loop."""
         t0 = time.perf_counter()
         bus: Dict[str, Any] = {
+            "t0": t0,
             "user_prompt": user_prompt,
             "halted": False,
             "stages": [],
+            "activity_log": [],
+            "on_event": on_event,
             "tool_calls_log": [],
             "specialist_agent_invoked": None,
             "last_tool_name": None,
@@ -1080,5 +1113,6 @@ class ADKSupplyChainAgentRunner:
             orchestrator_response=bus.get("last_orchestrator_response"),
             system_card_payload=bus.get("system_card_payload"),
             stages=stages,
+            activity_log=list(bus.get("activity_log") or []),
             total_latency_ms=elapsed,
         )
