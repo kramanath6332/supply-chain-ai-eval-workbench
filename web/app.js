@@ -1,6 +1,8 @@
 (() => {
   const state = {
     sessionId: `web-${Math.random().toString(16).slice(2, 10)}`,
+    mode: "user",
+    adminTab: "benchmarks",
     health: null,
     benchmarks: null,
     benchView: "evals",
@@ -56,19 +58,31 @@
     return { cls: "warn", text: `Escalated · ${st}` };
   }
 
-  // ---- Navigation ----
-  function switchTab(name) {
+  // ---- Navigation (User = Agent only; Admin = Benchmarks, Templates & Traces) ----
+  function switchMode(mode) {
+    state.mode = mode === "admin" ? "admin" : "user";
     $$(".tab").forEach((b) => {
-      const on = b.dataset.tab === name;
+      const on = b.dataset.mode === state.mode;
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
-    if (name === "benchmarks") loadBenchmarks();
-    if (name === "traces") loadTraces();
+    $("#view-agent").classList.toggle("active", state.mode === "user");
+    $("#view-admin").classList.toggle("active", state.mode === "admin");
+    if (state.mode === "admin") {
+      switchAdminTab(state.adminTab);
+    }
   }
 
-  $$(".tab").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  function switchAdminTab(tab) {
+    state.adminTab = tab;
+    $$("[data-atab]").forEach((b) => b.classList.toggle("active", b.dataset.atab === tab));
+    $$(".admin-pane").forEach((p) => p.classList.toggle("active", p.id === `admin-${tab}`));
+    if (tab === "benchmarks") loadBenchmarks();
+    if (tab === "traces") loadTraces();
+  }
+
+  $$(".tab").forEach((btn) => btn.addEventListener("click", () => switchMode(btn.dataset.mode)));
+  $$("[data-atab]").forEach((btn) => btn.addEventListener("click", () => switchAdminTab(btn.dataset.atab)));
 
   // ---- Settings Panel ----
   const settingsDrawer = $("#settings-drawer");
@@ -356,10 +370,6 @@
                 </div>`
               : `<div class="answer-text">${esc(gov.final_answer)}</div>`;
 
-            const traceLink = gov.trace_id
-              ? `<button class="btn-link inspect-trace-btn" type="button" data-tid="${esc(gov.trace_id)}">Inspect trace (${esc(gov.otel_span_count || 0)} spans) &rarr;</button>`
-              : "";
-
             bodyEl.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:12px;">
                 <span class="pill ${pill.cls}">${esc(pill.text)}</span>
@@ -368,18 +378,9 @@
                 ${renderSecondaryDetails(gov)}
                 <div class="msg-footer">
                   <span class="mono">${esc(gov.model_name)} · ${esc(gov.user_role)}</span>
-                  ${traceLink}
                 </div>
               </div>
             `;
-
-            const tbtn = $(".inspect-trace-btn", bodyEl);
-            if (tbtn) {
-              tbtn.addEventListener("click", () => {
-                state.selectedTraceId = tbtn.dataset.tid;
-                switchTab("traces");
-              });
-            }
           }
         }
       }
@@ -440,14 +441,32 @@
     bindStarterCards();
   });
 
-  // ---- Benchmarks ----
-  $$(".seg").forEach((b) =>
+  // ---- Benchmarks & Templates (Admin View) ----
+  $$("[data-bview]").forEach((b) =>
     b.addEventListener("click", () => {
       state.benchView = b.dataset.bview;
-      $$(".seg").forEach((x) => x.classList.toggle("active", x === b));
+      $$("[data-bview]").forEach((x) => x.classList.toggle("active", x === b));
       renderBenchmarks();
     })
   );
+
+  const batchCsvInput = $("#batch-csv-input");
+  if (batchCsvInput) {
+    batchCsvInput.addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      const r = await fetch("/api/batch-score", { method: "POST", body: fd });
+      const d = await r.json();
+      const rows = (d.rows || [])
+        .map(
+          (x) => `<tr><td class="mono">${esc(x.style_id)}</td><td>${esc(x.region)}</td><td class="mono">${esc(x.status)}</td><td class="mono">${x.landed_usd != null ? "$" + Number(x.landed_usd).toFixed(2) : "—"}</td><td class="mono">${x.p10_usd != null ? "$" + Number(x.p10_usd).toFixed(2) + "–$" + Number(x.p90_usd).toFixed(2) : "—"}</td><td>${x.tariff_pct != null ? esc(x.tariff_pct) + "%" : "—"}</td></tr>`
+        )
+        .join("");
+      $("#batch-results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Style</th><th>Region</th><th>Status</th><th>Landed</th><th>80% Range</th><th>Eff. Duty</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    });
+  }
 
   async function loadBenchmarks() {
     if (!state.benchmarks) {
@@ -530,33 +549,6 @@
       $("#alloc-net-select").addEventListener("change", (e) => {
         state.allocNet = e.target.value;
         renderBenchmarks();
-      });
-    } else if (state.benchView === "templates") {
-      body.innerHTML = `
-        <div class="template-grid">
-          <div class="template-card"><div><div class="panel-title">BOM Costing CSV</div><p class="muted">Early-stage garment spec &amp; tariff-shock template for PLM exports.</p></div><a class="btn-ghost" href="/api/templates/garment_bom_template.csv">Download CSV</a></div>
-          <div class="template-card"><div><div class="panel-title">Store Allocation CSV</div><p class="muted">Store tiers, days-in-stock &amp; XS–XXL sales template for POS exports.</p></div><a class="btn-ghost" href="/api/templates/store_size_allocation_template.csv">Download CSV</a></div>
-          <div class="template-card"><div><div class="panel-title">RBAC Policy YAML</div><p class="muted">NIST AI 600-1 roles, OOD envelopes &amp; Critic loop policy template.</p></div><a class="btn-ghost" href="/api/templates/rbac_governance_policy.yaml">Download YAML</a></div>
-        </div>
-        <div class="panel-card">
-          <div class="panel-title">Batch-Score a Garment BOM CSV (In-Memory Only)</div>
-          <p class="muted" style="margin-bottom:10px">Upload your own CSV matching the BOM template schema (up to 50 rows).</p>
-          <input id="batch-csv-input" type="file" accept=".csv" />
-          <div id="batch-results" style="margin-top:12px"></div>
-        </div>`;
-      $("#batch-csv-input").addEventListener("change", async (e) => {
-        const f = e.target.files?.[0];
-        if (!f) return;
-        const fd = new FormData();
-        fd.append("file", f);
-        const r = await fetch("/api/batch-score", { method: "POST", body: fd });
-        const d = await r.json();
-        const rows = (d.rows || [])
-          .map(
-            (x) => `<tr><td class="mono">${esc(x.style_id)}</td><td>${esc(x.region)}</td><td class="mono">${esc(x.status)}</td><td class="mono">${x.landed_usd != null ? "$" + Number(x.landed_usd).toFixed(2) : "—"}</td><td class="mono">${x.p10_usd != null ? "$" + Number(x.p10_usd).toFixed(2) + "–$" + Number(x.p90_usd).toFixed(2) : "—"}</td><td>${x.tariff_pct != null ? esc(x.tariff_pct) + "%" : "—"}</td></tr>`
-          )
-          .join("");
-        $("#batch-results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Style</th><th>Region</th><th>Status</th><th>Landed</th><th>80% Range</th><th>Eff. Duty</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       });
     }
   }

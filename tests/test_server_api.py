@@ -17,6 +17,8 @@ def test_index_and_health():
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "Supply-Chain AI Workbench" in r_idx.text
+    assert 'data-mode="user"' in r_idx.text
+    assert 'data-mode="admin"' in r_idx.text
 
     r_h = client.get("/api/health")
     assert r_h.status_code == 200

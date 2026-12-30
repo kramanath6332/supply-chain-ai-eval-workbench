@@ -13,10 +13,9 @@
       <div class="brand-title">Supply-Chain AI Workbench</div>
     </div>
 
-    <nav class="tabs" role="tablist" aria-label="Primary Views">
-      <button class="tab active" data-tab="agent" role="tab" aria-selected="true">Agent</button>
-      <button class="tab" data-tab="benchmarks" role="tab" aria-selected="false">Benchmarks</button>
-      <button class="tab" data-tab="traces" role="tab" aria-selected="false">Traces</button>
+    <nav class="tabs" role="tablist" aria-label="View Mode">
+      <button class="tab active" data-mode="user" role="tab" aria-selected="true">User</button>
+      <button class="tab" data-mode="admin" role="tab" aria-selected="false">Admin</button>
     </nav>
 
     <div class="topbar-right">
@@ -52,6 +51,7 @@
         <span>API Key</span>
         <input id="setting-api-key" type="password" placeholder="Optional for local Ollama" />
       </label>
+      <div class="settings-divider">Governance Testing</div>
       <label class="toggle-row">
         <input id="setting-token-valid" type="checkbox" checked />
         <span>Session token valid</span>
@@ -112,35 +112,76 @@
       </div>
     </section>
 
-    <!-- TAB 2: BENCHMARKS -->
-    <section id="view-benchmarks" class="view">
+    <!-- ADMIN VIEW: BENCHMARKS, TEMPLATES & TRACES -->
+    <section id="view-admin" class="view">
       <div class="content-wrap">
-        <div id="bench-headline" class="kpi-row kpi-3"></div>
-        <div class="segmented" role="tablist" aria-label="Benchmark Views">
-          <button class="seg active" data-bview="evals" type="button">Agent Evals</button>
-          <button class="seg" data-bview="costing" type="button">Costing &amp; Factory ML</button>
-          <button class="seg" data-bview="allocation" type="button">Allocation &amp; Census LP</button>
-          <button class="seg" data-bview="templates" type="button">Templates &amp; Batch CSV</button>
-        </div>
-        <div id="bench-body" class="panel-area"></div>
-      </div>
-    </section>
-
-    <!-- TAB 3: TRACES -->
-    <section id="view-traces" class="view">
-      <div class="content-wrap">
-        <div class="section-head">
+        <div class="admin-head">
           <div>
-            <h2>OpenTelemetry Traces</h2>
-            <p id="traces-meta" class="muted">Persisted local spans from Google ADK + Security Gate + Critic Loop</p>
+            <h2>Admin Console</h2>
+            <p class="muted">Model evaluations, reusable templates, batch scoring &amp; OpenTelemetry traces</p>
           </div>
-          <div class="head-actions">
-            <button id="traces-refresh-btn" class="btn-ghost" type="button">Refresh</button>
-            <button id="traces-clear-btn" class="btn-ghost" type="button">Clear</button>
+          <nav class="segmented" role="tablist" aria-label="Admin Sections">
+            <button class="seg active" data-atab="benchmarks" type="button">Benchmarks</button>
+            <button class="seg" data-atab="templates" type="button">Templates &amp; Batch CSV</button>
+            <button class="seg" data-atab="traces" type="button">Traces</button>
+          </nav>
+        </div>
+
+        <div id="admin-benchmarks" class="admin-pane active">
+          <div id="bench-headline" class="kpi-row kpi-3"></div>
+          <div class="segmented" role="tablist" aria-label="Benchmark Views">
+            <button class="seg active" data-bview="evals" type="button">Agent Evals</button>
+            <button class="seg" data-bview="costing" type="button">Costing &amp; Factory ML</button>
+            <button class="seg" data-bview="allocation" type="button">Allocation &amp; Census LP</button>
+          </div>
+          <div id="bench-body" class="panel-area"></div>
+        </div>
+
+        <div id="admin-templates" class="admin-pane">
+          <div class="template-grid">
+            <div class="template-card">
+              <div>
+                <div class="panel-title">BOM Costing CSV</div>
+                <p class="muted">Early-stage garment spec &amp; tariff-shock template for PLM exports.</p>
+              </div>
+              <a class="btn-ghost" href="/api/templates/garment_bom_template.csv">Download CSV</a>
+            </div>
+            <div class="template-card">
+              <div>
+                <div class="panel-title">Store Allocation CSV</div>
+                <p class="muted">Store tiers, days-in-stock &amp; XS–XXL sales template for POS exports.</p>
+              </div>
+              <a class="btn-ghost" href="/api/templates/store_size_allocation_template.csv">Download CSV</a>
+            </div>
+            <div class="template-card">
+              <div>
+                <div class="panel-title">RBAC Policy YAML</div>
+                <p class="muted">NIST AI 600-1 roles, OOD envelopes &amp; Critic loop policy template.</p>
+              </div>
+              <a class="btn-ghost" href="/api/templates/rbac_governance_policy.yaml">Download YAML</a>
+            </div>
+          </div>
+          <div class="panel-card">
+            <div class="panel-title">Batch-Score a Garment BOM CSV (In-Memory Only)</div>
+            <p class="muted" style="margin-bottom:10px">Upload your own CSV matching the BOM template schema (up to 50 rows).</p>
+            <input id="batch-csv-input" type="file" accept=".csv" />
+            <div id="batch-results" style="margin-top:12px"></div>
           </div>
         </div>
-        <div id="traces-kpis" class="kpi-row kpi-4"></div>
-        <div id="traces-content" class="panel-area"></div>
+
+        <div id="admin-traces" class="admin-pane">
+          <div class="section-head">
+            <div>
+              <p id="traces-meta" class="muted">Persisted local spans from Google ADK + Security Gate + Critic Loop</p>
+            </div>
+            <div class="head-actions">
+              <button id="traces-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+              <button id="traces-clear-btn" class="btn-ghost" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="traces-kpis" class="kpi-row kpi-4"></div>
+          <div id="traces-content" class="panel-area"></div>
+        </div>
       </div>
     </section>
   </main>
