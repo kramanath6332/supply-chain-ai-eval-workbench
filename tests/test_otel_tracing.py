@@ -123,3 +123,77 @@ def test_adk_blocked_turn_emits_linked_otel_spans(isolated_trace_file: Path):
 
     gate_span = next(s for s in spans if s["name"] == "zero_trust_security_gate")
     assert gate_span["attributes"]["security.decision"] == "BLOCKED"
+
+
+def test_multi_tool_union_critic_validation():
+    from src.adk_agent import _validate_multi_tool_narrative
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    from src.schemas import GarmentSpecInput
+
+    user = UserContext(user_id="t-multi", role=UserRole.DESIGNER, session_token_valid=True)
+    r_asia = orch.handle_costing_request(
+        user,
+        GarmentSpecInput(
+            style_id="S1", garment_category="fleece_hoodie", fabric_type="recycled_poly_fleece",
+            fabric_gsm=320.0, seam_complexity_score=3.0, trim_count=5, size_grade_span="standard_xs_xl",
+            order_volume_units=10000, construction_region="tier1_asia", tariff_shock_pct=25.0,
+        ),
+    )
+    r_latam = orch.handle_costing_request(
+        user,
+        GarmentSpecInput(
+            style_id="S2", garment_category="fleece_hoodie", fabric_type="recycled_poly_fleece",
+            fabric_gsm=320.0, seam_complexity_score=3.0, trim_count=5, size_grade_span="standard_xs_xl",
+            order_volume_units=10000, construction_region="near_shore_latam", tariff_shock_pct=10.0,
+        ),
+    )
+    p1 = r_asia.raw_tool_payload["point_estimate_usd"]
+    p2 = r_latam.raw_tool_payload["point_estimate_usd"]
+    approved_runs = [
+        {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "tier1_asia"}, "payload": r_asia.raw_tool_payload},
+        {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "near_shore_latam"}, "payload": r_latam.raw_tool_payload},
+    ]
+    good_text = f"tier1_asia costs ${p1:.2f} vs near_shore_latam at ${p2:.2f} (a ${abs(p1 - p2):.2f} difference)."
+    ok, failures = _validate_multi_tool_narrative(orch, good_text, approved_runs)
+    assert ok, f"Expected multi-tool valid prose to pass, got: {failures}"
+
+    bad_text = f"tier1_asia costs ${p1:.2f} vs near_shore_latam at $999.99."
+    ok_bad, failures_bad = _validate_multi_tool_narrative(orch, bad_text, approved_runs)
+    assert not ok_bad and any("999.99" in f for f in failures_bad)
+
+
+def test_critic_conversational_pass_not_mislabeled_missing_inputs(isolated_trace_file: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from google.adk.agents.invocation_context import InvocationContext
+    from src.adk_agent import IndependentNumericalCriticAgent
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    bus = {
+        "halted": False,
+        "all_tool_runs": [],
+        "system_card_payload": None,
+        "last_tool_name": None,
+        "draft_answer": "A model card documents what data an AI system uses, its limits, and its safety guardrails.",
+        "stages": [],
+        "activity_log": [],
+        "t0": 0.0,
+    }
+    critic = IndependentNumericalCriticAgent(orch=orch, bus=bus, max_iterations=3)
+    fake_ctx = SimpleNamespace(invocation_id="inv-conv-1")
+
+    async def _run():
+        async for _ in critic._run_async_impl(fake_ctx):
+            pass
+
+    asyncio.run(_run())
+    assert bus["last_status"] == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+    assert bus["final_answer"] == bus["draft_answer"]
+

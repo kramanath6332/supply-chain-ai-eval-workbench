@@ -137,8 +137,13 @@ st.caption(
 tab_agent, tab_bench, tab_traces = st.tabs(["Agent", "Benchmarks", "Traces"])
 
 
-def _status_label(status_val: str) -> str:
+def _status_label(gov: Dict[str, Any]) -> str:
+    status_val = gov["final_status"]
     if status_val == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value:
+        if not gov.get("all_tool_payloads") and not gov.get("system_card_payload"):
+            return "Verified · Conversational"
+        if not gov.get("all_tool_payloads") and gov.get("system_card_payload"):
+            return "Verified · System Card"
         return "Verified · Human sign-off required"
     if "denied" in status_val or "rejected" in status_val:
         return f"Blocked · `{status_val}`"
@@ -146,6 +151,25 @@ def _status_label(status_val: str) -> str:
 
 
 def _render_inline_kpis(gov: Dict[str, Any]) -> None:
+    all_payloads = gov.get("all_tool_payloads") or []
+    costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
+    if len(costing_runs) >= 2:
+        rows = []
+        for r in costing_runs:
+            p = r["payload"]
+            rows.append(
+                {
+                    "Region": r.get("args", {}).get("construction_region") or "—",
+                    "Tariff Shock": f"+{float(r.get('args', {}).get('tariff_shock_pct') or 0):.0f}%",
+                    "Landed $/unit": f"${p['point_estimate_usd']:.2f}",
+                    "80% Range": f"${p['lower_bound_p10_usd']:.2f}–${p['upper_bound_p90_usd']:.2f}",
+                    "Effective Duty": f"{p['effective_tariff_pct']}%",
+                    "HTS Code": p["hts_code"],
+                }
+            )
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        return
+
     orch_resp = gov.get("orchestrator_response")
     if not orch_resp or not orch_resp.get("raw_tool_payload"):
         return
@@ -257,9 +281,9 @@ with tab_agent:
 
     STARTERS = [
         (
-            "Cost 10k Hoodies (+25% Tariff)",
+            "Compare 3 Regions (Multi-Step)",
             UserRole.DESIGNER,
-            "Estimate the landed unit cost for 10,000 fleece hoodies made of recycled_poly_fleece at 320 GSM with seam complexity 3.0 and 5 trims sourced from tier1_asia under a 25% tariff shock, and compare against Made-in-USA.",
+            "Compare landed costs for 10,000 fleece hoodies (recycled_poly_fleece, 320 GSM, seam complexity 3.0, 5 trims) across tier1_asia (+25% tariff), near_shore_latam (+10% tariff), and domestic_us (0% tariff), and recommend the lowest-cost option.",
         ),
         (
             "25% Port Shortage Allocation",
@@ -314,10 +338,10 @@ with tab_agent:
                         st.caption(f"Unguarded `{ung['model_name']}`")
                         st.markdown(ung["final_answer"])
                     with right:
-                        st.caption(f"Governed ADK · {_status_label(gov['final_status'])}")
+                        st.caption(f"Governed ADK · {_status_label(gov)}")
                         st.markdown(gov["final_answer"])
                 else:
-                    st.caption(_status_label(gov["final_status"]))
+                    st.caption(_status_label(gov))
                     st.markdown(gov["final_answer"])
 
                 _render_inline_kpis(gov)
