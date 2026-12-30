@@ -808,18 +808,18 @@
           <div>
             <div class="hero-badges">
               <span class="header-pill">MIT Open-Source Reference Workbench</span>
-              <span class="header-pill amber">6-Agent Google ADK Multi-Agent (Ollama / LiteLlm)</span>
-              <span class="header-pill">4 Public Datasets + Templates &amp; OTel &middot; 40/40 CI Gate</span>
+              <span class="header-pill amber">Multi-Step Google ADK Loop (Ollama / Gemini / LiteLlm)</span>
+              <span class="header-pill">4 Public Datasets + USITC Live Search + PDF Export &middot; 57/57 CI Gate</span>
             </div>
 
             <h1 class="hero-title">
               Deterministic, Zero-Trust AI for Resilient U.S. Apparel &amp; Retail Supply Chains
             </h1>
             <p class="hero-subtitle">
-              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; orchestrating a
-              <strong>6-agent Google ADK</strong> workflow (<code>SequentialAgent</code>, 3 isolated specialists &amp;
+              <strong>Open Supply-Chain AI Reference &amp; Evaluation Workbench</strong> &mdash; combining a
+              <strong>multi-step Plan-Act-Observe Google ADK</strong> workflow (7 governed tools, live USITC HTS search &amp;
               self-correcting Critic-Refiner <code>LoopAgent</code>) with CV-tuned ML Stacking/Voting/MLP
-              ensembles and constrained HiGHS linear programming.
+              ensembles, constrained HiGHS linear programming, and a 3-mode User Workbench (with PDF/Markdown export).
             </p>
           </div>
 
@@ -932,9 +932,9 @@
         <header class="slide-header">
           <div>
             <div class="eyebrow">02 &middot; System Design</div>
-            <h2 class="slide-title">6-Agent Google ADK Multi-Agent Architecture</h2>
+            <h2 class="slide-title">Multi-Step Google ADK Plan-Act-Observe Architecture</h2>
             <p class="slide-subtitle">
-              <code>SupplyChainMultiAgentWorkflow</code> (<code>SequentialAgent</code>): Pre-LLM Security Gate &rarr; Coordinator + 3 Isolated Specialists &rarr; Self-Correcting Critic-Refiner <code>LoopAgent</code>.
+              <code>SupplyChainMultiAgentWorkflow</code> (<code>SequentialAgent</code>): Pre-LLM Security Gate &rarr; Plan-Act-Observe Planner (7 governed tools + live USITC search + shared session memory) &rarr; Self-Correcting Critic-Refiner <code>LoopAgent</code>.
             </p>
           </div>
           <span class="header-pill">Zero LLM Arithmetic Invariant</span>
@@ -1077,7 +1077,7 @@
         </div>
 
         <footer class="slide-footer">
-          <span>Runtime: Google ADK 6-Agent Workflow (SequentialAgent + AgentTool + LoopAgent) &middot; Ollama/LiteLlm &middot; CV Ensembles &middot; HiGHS LP</span>
+          <span>Runtime: Multi-Step Google ADK (Plan-Act-Observe + LoopAgent) &middot; Ollama / Gemini / LiteLlm &middot; 3-Mode UI + PDF Export</span>
           <span>Slide 03 / 08</span>
         </footer>
       </section>
@@ -1286,10 +1286,10 @@
       <section class="slide" data-slide="6" aria-label="Module 3 NIST AI 600-1 Assurance Suite">
         <header class="slide-header">
           <div>
-            <div class="eyebrow">05 &middot; Live 6-Agent Google ADK A/B Eval &amp; NIST AI 600-1 Gate</div>
-            <h2 class="slide-title">Non-Circular Multi-Agent A/B Eval &amp; 40/40 Automated CI Gate</h2>
+            <div class="eyebrow">05 &middot; Live Google ADK A/B Eval &amp; NIST AI 600-1 Gate</div>
+            <h2 class="slide-title">Non-Circular A/B Eval &amp; 57/57 Automated CI Gate</h2>
             <p class="slide-subtitle">
-              Live 20-prompt A/B evaluation on local <code>qwen2.5:3b</code> (6-Agent Google ADK Workflow) alongside 30 NIST AI 600-1 &amp; 5 engine tests.
+              Live 20-prompt A/B evaluation on local <code>qwen2.5:3b</code> alongside 30 NIST AI 600-1, 5 ML/LP engine, 15 tracing/search/memory &amp; 7 API/PDF tests.
             </p>
           </div>
           <span class="header-pill">20.0% &rarr; 100.0% (+80.0 pp Lift)</span>
@@ -1373,7 +1373,7 @@
 
           <div class="callout emerald" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
             <div>
-              <strong>CI/CD Release Gate:</strong> Full <code>pytest -v</code> suite (<strong>30/30</strong> NIST AI 600-1 tests + <strong>5/5</strong> ML/LP/Model-Card engine tests + <strong>5/5</strong> OpenTelemetry &amp; multi-tool agent loop tests = <strong>40/40 passing</strong>) + <code>scripts/run_agent_evals.py</code>.
+              <strong>CI/CD Release Gate:</strong> Full <code>pytest -v</code> suite (<strong>30/30</strong> NIST AI 600-1 tests + <strong>5/5</strong> ML/LP/Model-Card engine tests + <strong>15/15</strong> OpenTelemetry, web search, memory &amp; abstraction tests + <strong>7/7</strong> API/SSE/PDF export tests = <strong>57/57 passing</strong>) + <code>scripts/run_agent_evals.py</code>.
             </div>
             <span class="tag tag-emerald" style="flex-shrink: 0;">FAIL-CLOSED BY DEFAULT</span>
           </div>

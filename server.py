@@ -17,7 +17,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 import pandas as pd
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from google.adk.sessions import InMemorySessionService
 from pydantic import BaseModel
@@ -33,6 +33,7 @@ from src.adk_agent import (
 )
 from src.allocation_engine import RetailAllocationEngine
 from src.costing_engine import GarmentCostingEngine
+from src.pdf_export import build_conversation_pdf
 from src.factory_efficiency_model import train_real_uci_factory_model
 from src.otel_tracing import (
     DEFAULT_TRACE_FILE,
@@ -85,6 +86,12 @@ class AllocationOptimizeRequest(BaseModel):
     network_name: str = "northeast_apparel"
     supply_factor: float = 0.75
     min_presentation_per_store_size: int = 2
+
+
+class ConversationExportRequest(BaseModel):
+    title: str = "Supply-Chain AI Workbench — Verified Decision Report"
+    session_id: str = "web-session"
+    turns: List[Dict[str, Any]]
 
 
 def _sse_frame(event_name: str, payload: Any) -> str:
@@ -335,6 +342,22 @@ def api_optimize_allocation(req: AllocationOptimizeRequest) -> Dict[str, Any]:
         "payload": resp.raw_tool_payload,
         "summary": resp.narrative_summary,
     }
+
+
+@app.post("/api/export/pdf")
+def api_export_pdf(req: ConversationExportRequest) -> Response:
+    if not req.turns:
+        raise HTTPException(status_code=400, detail="No conversation turns to export.")
+    pdf_bytes = build_conversation_pdf(
+        title=req.title,
+        session_id=req.session_id,
+        turns=req.turns,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="supply-chain-session-report.pdf"'},
+    )
 
 
 @app.get("/api/traces")

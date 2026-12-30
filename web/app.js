@@ -1,6 +1,7 @@
 (() => {
   const state = {
     sessionId: `web-${Math.random().toString(16).slice(2, 10)}`,
+    conversation: [],
     mode: "user",
     userMode: "advisor",
     lpLoaded: false,
@@ -223,6 +224,115 @@
       domestic_us: "Made in USA",
     };
     return map[code] || code || "—";
+  }
+
+  function updateExportButtons() {
+    const hasTurns = state.conversation.length > 0;
+    const copyBtn = $("#copy-chat-btn");
+    const pdfBtn = $("#export-pdf-btn");
+    if (copyBtn) copyBtn.disabled = !hasTurns;
+    if (pdfBtn) pdfBtn.disabled = !hasTurns;
+  }
+
+  function extractTurnExportData(prompt, gov, pillText) {
+    let table_headers = [];
+    let table_rows = [];
+    const allPayloads = gov.all_tool_payloads || [];
+    const leverRun = allPayloads.find((r) => r.tool === "analyze_cost_reduction_options" && r.payload?.levers);
+    const costingRuns = allPayloads.filter((r) => r.tool === "estimate_garment_landed_cost" && r.payload);
+    const p = gov.orchestrator_response?.raw_tool_payload;
+
+    if (leverRun) {
+      table_headers = ["Lever", "New Labor", "New Landed", "Saves / Unit", "Total Savings"];
+      table_rows = (leverRun.payload.levers || []).map((lv) => [
+        lv.lever_name,
+        `$${Number(lv.new_labor_usd).toFixed(2)}`,
+        `$${Number(lv.new_landed_usd).toFixed(2)}`,
+        `$${Number(lv.landed_savings_usd).toFixed(2)}`,
+        `$${Number(lv.total_order_savings_usd).toLocaleString()}`,
+      ]);
+    } else if (costingRuns.length >= 2) {
+      table_headers = ["Region", "Landed / Unit", "80% Range", "Eff. Duty", "HTS"];
+      table_rows = costingRuns.map((r) => [
+        regionLabel(r.args?.construction_region),
+        `$${Number(r.payload.point_estimate_usd).toFixed(2)}`,
+        `$${Number(r.payload.lower_bound_p10_usd).toFixed(2)}-$${Number(r.payload.upper_bound_p90_usd).toFixed(2)}`,
+        `${r.payload.effective_tariff_pct}%`,
+        String(r.payload.hts_code || ""),
+      ]);
+    } else if (gov.tool_selected_by_llm === "optimize_store_allocation" && p) {
+      table_headers = ["Metric", "Value"];
+      table_rows = [
+        ["Allocated / Supply", `${p.total_allocated_units} / ${p.total_available_supply} units`],
+        ["Forecast WAPE", `${Number(p.forecast_wape_pct).toFixed(1)}%`],
+        ["Stockout Rate", `${Number(p.optimized_stockout_rate_pct).toFixed(1)}% (vs ${Number(p.baseline_stockout_rate_pct).toFixed(1)}% static)`],
+        ["Excess Units", `${p.optimized_excess_units} (vs ${p.baseline_excess_units} static)`],
+        ["Net Margin", `$${Number(p.optimized_net_margin_usd).toLocaleString()} (+${Number(p.margin_improvement_pct).toFixed(2)}%)`],
+      ];
+    }
+
+    const sources = [];
+    const ws = gov.web_search_payload;
+    if (ws) {
+      for (const h of ws.usitc_hts_matches || []) {
+        sources.push({ label: `USITC ${h.htsno || "HTS"}${h.general ? " (" + h.general + ")" : ""}`, url: h.url || "https://hts.usitc.gov/" });
+      }
+      for (const w of ws.web_results || []) {
+        if (w.url) sources.push({ label: w.title || w.url, url: w.url });
+      }
+    }
+
+    return {
+      timestamp: new Date().toLocaleString(),
+      role: roleLabel(gov.user_role),
+      status_label: pillText,
+      prompt,
+      answer: gov.final_answer || "",
+      table_headers,
+      table_rows,
+      sources,
+    };
+  }
+
+  function buildConversationMarkdown() {
+    const lines = [
+      "# Supply-Chain AI Workbench — Verified Decision Report",
+      "",
+      `- **Session:** \`${state.sessionId}\``,
+      `- **Generated:** ${new Date().toISOString()}`,
+      `- **Data Provenance:** U.S. Census MRTS, BLS PPI/OEWS, USITC HTS Ch. 61/62, UCI #597 (MIT, non-proprietary)`,
+      "",
+      "---",
+      "",
+    ];
+    state.conversation.forEach((t, idx) => {
+      lines.push(`## Turn ${idx + 1} — ${t.role} · ${t.status_label}`);
+      lines.push(`*${t.timestamp}*`);
+      lines.push("");
+      lines.push(`**Question:** ${t.prompt}`);
+      lines.push("");
+      lines.push("**Verified Response:**");
+      lines.push(t.answer);
+      lines.push("");
+      if (t.table_headers?.length && t.table_rows?.length) {
+        lines.push(`| ${t.table_headers.join(" | ")} |`);
+        lines.push(`| ${t.table_headers.map(() => "---").join(" | ")} |`);
+        for (const r of t.table_rows) {
+          lines.push(`| ${r.join(" | ")} |`);
+        }
+        lines.push("");
+      }
+      if (t.sources?.length) {
+        lines.push("**Cited Sources:**");
+        for (const s of t.sources) {
+          lines.push(`- [${s.label}](${s.url})`);
+        }
+        lines.push("");
+      }
+      lines.push("---");
+      lines.push("");
+    });
+    return lines.join("\n");
   }
 
   function renderCostOrAllocVisual(gov) {
@@ -491,6 +601,8 @@
                 </div>
               </div>
             `;
+            state.conversation.push(extractTurnExportData(clean, gov, pill.text));
+            updateExportButtons();
           }
         }
       }
@@ -536,6 +648,8 @@
 
   $("#clear-chat-btn").addEventListener("click", () => {
     state.sessionId = `web-${Math.random().toString(16).slice(2, 10)}`;
+    state.conversation = [];
+    updateExportButtons();
     const thread = $("#chat-thread");
     thread.innerHTML = `
       <div id="empty-state" class="empty-state">
@@ -550,6 +664,70 @@
       </div>`;
     bindStarterCards();
   });
+
+  const copyChatBtn = $("#copy-chat-btn");
+  if (copyChatBtn) {
+    copyChatBtn.addEventListener("click", async () => {
+      if (!state.conversation.length) return;
+      const md = buildConversationMarkdown();
+      try {
+        await navigator.clipboard.writeText(md);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = md;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      const prev = copyChatBtn.textContent;
+      copyChatBtn.textContent = "Copied!";
+      setTimeout(() => {
+        copyChatBtn.textContent = prev;
+      }, 1800);
+    });
+  }
+
+  const exportPdfBtn = $("#export-pdf-btn");
+  if (exportPdfBtn) {
+    exportPdfBtn.addEventListener("click", async () => {
+      if (!state.conversation.length) return;
+      const prev = exportPdfBtn.textContent;
+      exportPdfBtn.textContent = "Exporting...";
+      exportPdfBtn.disabled = true;
+      try {
+        const res = await fetch("/api/export/pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: state.sessionId,
+            title: "Supply-Chain AI Workbench — Verified Decision Report",
+            turns: state.conversation,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "supply-chain-session-report.pdf";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        exportPdfBtn.textContent = "Exported!";
+      } catch {
+        exportPdfBtn.textContent = "Export failed";
+      } finally {
+        setTimeout(() => {
+          exportPdfBtn.textContent = prev;
+          updateExportButtons();
+        }, 1800);
+      }
+    });
+  }
 
   // ---- User Workbench: Batch BOM Costing & Port Disruption LP ----
   function renderBatchTable(container, rows) {
