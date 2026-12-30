@@ -21,8 +21,9 @@ ollama pull qwen2.5:3b          # 8 GB RAM laptops
 # 3. Verify all ML, NIST AI 600-1 & OpenTelemetry checks
 pytest -q
 
-# 4. Launch the simplified 3-tab UI
-streamlit run app.py
+# 4. Launch the modern FastAPI + SSE Web UI (live Thinking Process)
+uvicorn server:app --host 127.0.0.1 --port 8000
+# (Optional legacy UI: streamlit run app.py)
 ```
 
 ---

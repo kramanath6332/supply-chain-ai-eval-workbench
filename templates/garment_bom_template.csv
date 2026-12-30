@@ -1,5 +1,5 @@
 style_id,garment_category,fabric_type,fabric_gsm,seam_complexity_score,trim_count,size_grade_span,order_volume_units,construction_region,tariff_shock_pct,sustainability_cert,has_lining
 DEMO-HD-01,fleece_hoodie,recycled_poly_fleece,320.0,3.0,5,standard_xs_xl,12000,tier1_asia,25.0,true,false
-DEMO-WS-02,woven_shirt,cotton_poplin,135.0,2.5,7,standard_xs_xl,8000,near_shore_latam,10.0,false,false
+DEMO-WS-02,woven_shirt,organic_poplin,135.0,2.5,7,standard_xs_xl,8000,near_shore_latam,10.0,false,false
 DEMO-AL-03,active_legging,performance_interlock,250.0,2.4,2,extended_xxs_3xl,15000,tier2_asia,30.0,true,false
 DEMO-DJ-04,denim_jacket,denim_twill,380.0,4.0,9,standard_xs_xl,5000,domestic_us,0.0,false,true

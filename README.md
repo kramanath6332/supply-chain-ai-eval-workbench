@@ -6,7 +6,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![Google ADK 6-Agent](https://img.shields.io/badge/Google%20ADK-6--Agent%20Workflow%20%2F%20LiteLlm-4285F4.svg)](src/adk_agent.py)
 [![Live A/B Agent Eval](https://img.shields.io/badge/Live%20ADK%20A%2FB%20Eval-20%25%20%E2%86%92%20100%25%20(+80pp)-brightgreen.svg)](docs/agent_eval_results.json)
-[![CI Gate](https://img.shields.io/badge/Pytest%20CI%20Gate-38%2F38%20Passing-brightgreen.svg)](tests/test_nist_safety_suite.py)
+[![CI Gate](https://img.shields.io/badge/Pytest%20CI%20Gate-44%2F44%20Passing-brightgreen.svg)](tests/test_nist_safety_suite.py)
 
 > **Data Provenance & Non-Proprietary Disclosure:** This repository is an independent, unpaid open-source reference implementation created by **Krishnamoorthy Ramanath**. It is grounded in **four verified public U.S. government and academic datasets** — **U.S. Census Bureau MRTS (`NAICS 448` Clothing Stores, 94 months via FRED)**, **U.S. Bureau of Labor Statistics (BLS PPI/Import Price Indices, 95 months + OEWS May 2025 `SOC 51-6031` sewing wages)**, **USITC Harmonized Tariff Schedule (HTS Chapters 61 & 62)**, and **UCI ML Repository #597 (1,197 real garment factory production records, CC BY 4.0)** — and uses transparent synthetic augmentation **only** where no public dataset exists (proprietary factory trim BOM quotes and store-by-size stockout logs). It contains **zero** proprietary employer data, vendor quotes, or real SKUs.
 
@@ -151,7 +151,7 @@ ollama pull qwen2.5:3b    # Fast 3B default (or `ollama pull gemma4:e2b` on 16GB
 ```bash
 pytest -v
 ```
-Expected: **`35 passed`** (loads pre-trained CV model bundles from `models/`).
+Expected: **`44 passed`** (loads pre-trained CV model bundles from `models/`).
 
 ### 4. Retrain CV model tournaments, regenerate benchmarks, or re-run live ADK A/B evals
 ```bash
@@ -160,14 +160,16 @@ python -m src.benchmark               # Refreshes docs/BENCHMARK_REPORT.md & doc
 python scripts/run_agent_evals.py     # Runs live 20-case Unguarded vs. Governed Google ADK A/B eval -> docs/agent_eval_results.json
 ```
 
-### 5. Launch the simplified 3-tab Streamlit workbench
+### 5. Launch the modern FastAPI + SSE Web UI (Live Thinking Process)
 ```bash
-streamlit run app.py
+uvicorn server:app --host 127.0.0.1 --port 8000
 ```
-Explore all three clean tabs in your browser:
-- **`Agent`:** Chat across persistent multi-turn sessions (`InMemorySessionService`) with the 6-agent Google ADK workflow (`qwen2.5:3b` / `gemma4:e2b` via Ollama), switch RBAC roles, toggle A/B comparison or attach a sketch under **Advanced**, and inspect live step progress plus full trace details inside one collapsed **`Details & Trace`** drawer.
-- **`Benchmarks`:** One clean view switcher covering the **20-case Agent Evals**, **Costing & UCI #597 Factory ML**, **Store-Size Allocation & Census LP**, and **Reusable Templates & Batch CSV scoring**.
-- **`Traces`:** Live **OpenTelemetry Trace Inspector** backed by `logs/traces.jsonl` (parent-child span waterfall, token counts, raw LLM payloads, and exception tracebacks).
+Open **`http://localhost:8000`** to explore all three clean views:
+- **`Agent`:** Multi-step Google ADK chat with a live-streaming **`Thinking Process`** accordion (Security → Planning → Thought → Tool → Observed → Critic), inline multi-region comparison table, and direct `"Inspect trace →"` links.
+- **`Benchmarks`:** One clean view switcher covering **Agent Evals**, **Costing & UCI #597 Factory ML**, **Allocation & Census LP**, and **Reusable Templates & Batch CSV scoring**.
+- **`Traces`:** Visual **OpenTelemetry Span Waterfall** backed by `logs/traces.jsonl` (proportional timing bars, token counts, raw payloads, and exception tracebacks).
+
+*(Optional legacy Streamlit UI remains available via `streamlit run app.py`.)*
 
 ---
 
