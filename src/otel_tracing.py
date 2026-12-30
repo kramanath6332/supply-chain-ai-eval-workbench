@@ -98,6 +98,18 @@ def _serialize_span(span: ReadableSpan) -> Dict[str, Any]:
     }
 
 
+def _is_noisy_http_span(rec: Dict[str, Any]) -> bool:
+    name = str(rec.get("name", ""))
+    attrs = rec.get("attributes") or {}
+    if name.startswith("fastapi."):
+        return True
+    if "http.request.method" in attrs and not any(
+        k.startswith("supply_chain.") or k.startswith("gen_ai.") for k in attrs
+    ):
+        return True
+    return False
+
+
 class JsonlSpanExporter(SpanExporter):
     """Thread-safe OpenTelemetry SpanExporter persisting spans to JSONL + ring buffer."""
 
@@ -127,7 +139,9 @@ class JsonlSpanExporter(SpanExporter):
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         try:
-            records = [_serialize_span(s) for s in spans]
+            records = [rec for rec in (_serialize_span(s) for s in spans) if not _is_noisy_http_span(rec)]
+            if not records:
+                return SpanExportResult.SUCCESS
             with self._lock:
                 self._trace_file.parent.mkdir(parents=True, exist_ok=True)
                 with self._trace_file.open("a", encoding="utf-8") as fh:
@@ -244,7 +258,10 @@ def get_trace_spans(trace_id: str, trace_file: Path = DEFAULT_TRACE_FILE) -> Lis
     """Return all spans for `trace_id`, sorted chronologically with `depth` and `offset_ms`."""
     if not trace_id:
         return []
-    raw_spans = [s for s in _read_spans_from_file(trace_file) if s.get("trace_id") == trace_id]
+    raw_spans = [
+        s for s in _read_spans_from_file(trace_file)
+        if s.get("trace_id") == trace_id and not _is_noisy_http_span(s)
+    ]
     if not raw_spans and _EXPORTER_INSTANCE is not None:
         raw_spans = _EXPORTER_INSTANCE.get_buffered_spans(trace_id=trace_id)
     if not raw_spans:
@@ -286,7 +303,7 @@ def get_trace_spans(trace_id: str, trace_file: Path = DEFAULT_TRACE_FILE) -> Lis
 
 def load_recent_traces(limit: int = 30, trace_file: Path = DEFAULT_TRACE_FILE) -> List[Dict[str, Any]]:
     """Summarize persisted traces newest-first for the live OpenTelemetry inspector tab."""
-    all_spans = _read_spans_from_file(trace_file)
+    all_spans = [s for s in _read_spans_from_file(trace_file) if not _is_noisy_http_span(s)]
     if not all_spans:
         return []
 
