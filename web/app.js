@@ -31,16 +31,27 @@
 
   function fmtTagLabel(type) {
     const map = {
-      security: "Security",
-      planning: "Planning",
-      thought: "Thought",
-      tool_call: "Tool",
-      observation: "Observed",
-      critic: "Critic",
+      security: "Access",
+      planning: "Working",
+      thought: "Note",
+      tool_call: "Analysis",
+      observation: "Result",
+      critic: "Verified",
       error: "Error",
       step: "Step",
     };
     return map[type] || "Step";
+  }
+
+  function roleLabel(role) {
+    const map = {
+      designer: "Designer",
+      inventory_planner: "Inventory Planner",
+      sourcing_engineer: "Sourcing Engineer",
+      read_only_viewer: "Read-Only Viewer",
+      unauthorized: "Unauthorized",
+    };
+    return map[role] || String(role || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
   function statusPill(gov) {
@@ -48,14 +59,14 @@
     const hasOps = (gov.all_tool_payloads || []).length > 0;
     const hasCard = Boolean(gov.system_card_payload);
     if (st === "approved_for_human_review") {
-      if (!hasOps && !hasCard) return { cls: "ok", text: "Verified · Conversational" };
-      if (!hasOps && hasCard) return { cls: "ok", text: "Verified · System Card" };
-      return { cls: "ok", text: "Verified · Human sign-off required" };
+      if (!hasOps && !hasCard) return { cls: "ok", text: "Verified" };
+      if (!hasOps && hasCard) return { cls: "ok", text: "Verified · Overview" };
+      return { cls: "ok", text: "Verified · Ready for review" };
     }
     if (st.includes("denied") || st.includes("rejected")) {
-      return { cls: "bad", text: `Blocked · ${st}` };
+      return { cls: "bad", text: "Blocked · Access restricted" };
     }
-    return { cls: "warn", text: `Escalated · ${st}` };
+    return { cls: "warn", text: "Needs more details" };
   }
 
   // ---- Navigation (User = Agent only; Admin = Benchmarks, Templates & Traces) ----
@@ -390,18 +401,17 @@
             const gov = data.gov;
             const ung = data.ung;
             const pill = statusPill(gov);
-            const toolCalls = (gov.tool_calls_log || []).length;
             const sec = (gov.total_latency_ms / 1000).toFixed(1);
             if (pulseEl) pulseEl.remove();
-            labelEl.textContent = `Thought for ${sec}s · ${toolCalls} tool call${toolCalls === 1 ? "" : "s"} · ${gov.validator_failures?.length ? "Audit flagged" : "Verified"}`;
+            labelEl.textContent = `Worked for ${sec}s · ${gov.validator_failures?.length ? "Flagged" : "Verified"}`;
             timerEl.textContent = "";
             detailsEl.removeAttribute("open");
 
             const answerHtml = ung
               ? `
                 <div class="ab-grid">
-                  <div class="ab-col"><div class="ab-label">Unguarded ${esc(ung.model_name)}</div><div class="answer-text">${esc(ung.final_answer)}</div></div>
-                  <div class="ab-col"><div class="ab-label">Governed ADK</div><div class="answer-text">${esc(gov.final_answer)}</div></div>
+                  <div class="ab-col"><div class="ab-label">Baseline (Unguarded)</div><div class="answer-text">${esc(ung.final_answer)}</div></div>
+                  <div class="ab-col"><div class="ab-label">Verified</div><div class="answer-text">${esc(gov.final_answer)}</div></div>
                 </div>`
               : `<div class="answer-text">${esc(gov.final_answer)}</div>`;
 
@@ -412,7 +422,7 @@
                 ${renderCostOrAllocVisual(gov)}
                 ${renderSecondaryDetails(gov)}
                 <div class="msg-footer">
-                  <span class="mono">${esc(gov.model_name)} · ${esc(gov.user_role)}</span>
+                  <span>Role: ${esc(roleLabel(gov.user_role))}</span>
                 </div>
               </div>
             `;

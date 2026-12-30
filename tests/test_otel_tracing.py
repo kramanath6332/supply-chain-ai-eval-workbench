@@ -426,5 +426,110 @@ def test_cost_reduction_helper_quantifies_savings(isolated_trace_file: Path):
     assert "approve the analysis" not in bus["final_answer"].lower()
 
 
+def test_user_activity_log_abstracts_internal_mechanics(isolated_trace_file: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from src.adk_agent import (
+        IndependentNumericalCriticAgent,
+        _contains_internal_jargon,
+        _friendly_tool_done,
+        _friendly_tool_start,
+        build_live_system_and_model_card,
+    )
+
+    forbidden = [
+        "estimate_garment_landed_cost",
+        "get_standard_garment_spec",
+        "analyze_cost_reduction_options",
+        "optimize_store_allocation",
+        "get_agent_capabilities_and_model_card",
+        "get_us_supply_chain_macro_context",
+        "ZeroTrustSecurityGateAgent",
+        "ExecutiveRefinerAgent",
+        "Coordinator",
+        "Specialist",
+        "tier1_asia",
+        "near_shore_latam",
+        "domestic_us",
+    ]
+
+    # 1. Blocked unauthorized turn: clean user-facing strings, full technical OTel spans
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    runner = ADKSupplyChainAgentRunner(orch)
+    res = runner.run_governed_agent(
+        user=UserContext(user_id="test-abs", role=UserRole.UNAUTHORIZED, session_token_valid=True),
+        user_prompt="Estimate landed cost for 10,000 hoodies",
+    )
+    user_surface = " ".join([res.final_answer] + [e["message"] for e in res.activity_log])
+    for term in forbidden:
+        assert term not in user_surface, f"Leaked '{term}' into user surface: {user_surface}"
+
+    spans = get_trace_spans(res.trace_id, trace_file=isolated_trace_file)
+    span_names = {s["name"] for s in spans}
+    assert "supply_chain.agent_turn" in span_names
+    assert "zero_trust_security_gate" in span_names
+
+    # 2. Case A auto cost-reduction levers activity log
+    user = UserContext(user_id="t-abs-lev", role=UserRole.DESIGNER, session_token_valid=True)
+    base_args = {
+        "garment_category": "fleece_hoodie",
+        "fabric_type": "recycled_poly_fleece",
+        "fabric_gsm": 320.0,
+        "seam_complexity_score": 3.0,
+        "trim_count": 5,
+        "size_grade_span": "standard_xs_xl",
+        "order_volume_units": 10000,
+        "construction_region": "near_shore_latam",
+        "tariff_shock_pct": 10.0,
+    }
+    bus = {
+        "halted": False,
+        "user": user,
+        "user_prompt": "How can we reduce the labor cost here?",
+        "active_costing_args": base_args,
+        "all_tool_runs": [],
+        "tool_calls_log": [],
+        "system_card_payload": None,
+        "last_tool_name": None,
+        "draft_answer": "",
+        "stages": [],
+        "activity_log": [],
+        "t0": 0.0,
+    }
+    critic = IndependentNumericalCriticAgent(orch=orch, bus=bus, max_iterations=3)
+
+    async def _run():
+        async for _ in critic._run_async_impl(SimpleNamespace(invocation_id="inv-abs-1")):
+            pass
+
+    asyncio.run(_run())
+    lev_surface = " ".join([bus["final_answer"]] + [e["message"] for e in bus["activity_log"]])
+    for term in forbidden:
+        assert term not in lev_surface, f"Leaked '{term}' into levers user surface: {lev_surface}"
+
+    # 3. Friendly tool helpers & jargon filter & plain-English system card items
+    s_txt = _friendly_tool_start("estimate_garment_landed_cost", {"construction_region": "near_shore_latam", "tariff_shock_pct": 10})
+    s_dec = _friendly_tool_start("estimate_garment_landed_cost", {"construction_region": "tier1_asia", "tariff_shock_pct": 0.25})
+    d_txt = _friendly_tool_done("estimate_garment_landed_cost", {"construction_region": "near_shore_latam"}, {"point_estimate_usd": 21.92})
+    assert "Latin America" in s_txt and "+10%" in s_txt
+    assert "+25% tariff" in s_dec
+    assert "Latin America" in d_txt and "$21.92" in d_txt
+    assert not _contains_internal_jargon(s_txt)
+    assert not _contains_internal_jargon(s_dec)
+    assert not _contains_internal_jargon(d_txt)
+    assert _contains_internal_jargon("I will call estimate_garment_landed_cost next.")
+    assert _contains_internal_jargon("ZeroTrustSecurityGateAgent passed")
+    assert _contains_internal_jargon("Using near_shore_latam")
+
+    card = build_live_system_and_model_card()
+    card_text = json.dumps(card)
+    for term in forbidden:
+        assert term not in card_text, f"Leaked '{term}' into system card: {card_text}"
+
+
+
 
 

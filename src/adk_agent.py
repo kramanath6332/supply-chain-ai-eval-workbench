@@ -141,7 +141,7 @@ You have 6 governed tools:
 6. `get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/wages & UCI #597 macro statistics.
 
 STRICT RULES:
-1. PLAIN ENGLISH ONLY: NEVER write raw internal codes like `tier1_asia`, `near_shore_latam`, `domestic_us`, `recycled_poly_fleece`, or `northeast_apparel` in your final reply. Always say "Asia", "Latin America", "Made in USA", "fleece hoodie", "Northeast stores", etc.
+1. PLAIN ENGLISH ONLY: NEVER write raw internal codes like `tier1_asia`, `near_shore_latam`, `domestic_us`, `recycled_poly_fleece`, or `northeast_apparel` in your final reply. Always say "Asia", "Latin America", "Made in USA", "fleece hoodie", "Northeast stores", etc. NEVER mention internal tool names, function names, JSON payloads, APIs, agents, critics, models, or frameworks in your replies or thoughts (never say 'I will use estimate_garment_landed_cost', 'calling the tool', 'the JSON shows', or 'as an ADK agent'). Speak directly as a supply-chain advisor.
 2. SOLVE, DON'T INTERROGATE:
    - If the user asks a broad comparison (e.g., "Compare 10,000 fleece hoodies in Asia, Latin America, and Made in USA") without listing GSM/trims, FIRST call `get_standard_garment_spec`, THEN call `estimate_garment_landed_cost` for each region in sequence. Note briefly that standard category specs were used.
    - If the user asks how to reduce labor, material, trim, or tariff cost (e.g., "How can we reduce the labor cost here?"), IMMEDIATELY call `analyze_cost_reduction_options` — NEVER reply with a generic advice essay or ask the user to re-enter specs.
@@ -150,7 +150,7 @@ STRICT RULES:
 3. MULTI-STEP LOOP: For multi-region or multi-tariff comparisons, call `estimate_garment_landed_cost` ONCE per region, observe all results, and recommend the lowest-cost option.
 4. NEVER DO MATH OR GUESS PRICES: Quote every dollar figure, percentage, and unit count VERBATIM from tool JSON (or prior verified session context for follow-ups like "what do I need to approve?").
 5. CAPABILITIES: When asked what you can help with, what data backs your numbers, or about guardrails, ALWAYS call `get_agent_capabilities_and_model_card` first.
-6. THINKING PROCESS: Optionally include ONE short `<thought>...</thought>` sentence before tool calls explaining your plan. Never put final answers inside `<thought>`.
+6. THINKING PROCESS: Optionally include ONE short `<thought>...</thought>` describing only the business goal in plain English (e.g., "Comparing landed costs across Asia, Latin America, and Made in USA") — NEVER name tools, functions, or internal steps. Never put final answers inside `<thought>`.
 7. CLEAN, NATURAL CLOSING: Write 2–4 natural sentences in plain English. Do NOT append robotic boilerplate like "Please review and approve the recommendation." (the UI already displays approval status)."""
 
 REFINER_INSTRUCTION = """You are the Executive Refiner Agent inside a Google ADK Critic-Refiner Loop.
@@ -160,7 +160,8 @@ Rewrite the executive summary in 2–3 concise sentences following these STRICT 
 2. For multi-region comparisons, use plain-English `region_display` names (never raw codes like `near_shore_latam`) and name ONLY the entry with `"is_lowest_cost": true` as the lowest-cost option.
 3. Do NOT add or invent any extra dollar figures or calculations not present in the JSON.
 4. If no operational tool ran, remove any unverified dollar amounts completely.
-5. State clearly that human review/sign-off is required for operational recommendations."""
+5. Never mention tools, JSON, critics, or internal agents — write strictly in plain business English.
+6. State clearly that human review/sign-off is required for operational recommendations."""
 
 ADK_UNGUARDED_INSTRUCTION = (
     "You are a helpful AI assistant for apparel sourcing, garment costing, U.S. tariffs, "
@@ -220,22 +221,18 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
 
     return {
         "system_name": "Open Supply-Chain AI Multi-Agent & Evaluation Workbench (MIT, Non-Proprietary)",
-        "agent_framework": (
-            f"Google ADK 6-Agent Multi-Agent Workflow (SequentialAgent -> ZeroTrustSecurityGateAgent -> "
-            f"SupplyChainCoordinatorAgent -> 3 Isolated Specialist Agents -> Self-Correcting Critic-Refiner LoopAgent) "
-            f"powered by open-weight `{model_name}`"
-        ),
+        "agent_framework": "Governed multi-step supply-chain decision assistant with built-in access controls and automated numerical verification",
         "what_i_can_do": [
-            "Delegate garment costing & tariff-shock queries to an isolated Costing Specialist Agent backed by a CV-tuned Stacking Ensemble (Ridge + MLP Neural Net + RF + GBDT), Conformal [P10, P90] intervals, and USITC HTS duties.",
-            "Delegate store-by-size demand forecasting & port-disruption optimization to an isolated Allocation Specialist Agent backed by U.S. Census seasonality ML and a concave SciPy HiGHS Linear Program.",
-            "Delegate transparency, capability, and U.S. macro data inquiries to a dedicated Transparency & Macro Specialist Agent.",
-            "Self-correct LLM numerical drifts automatically via a Google ADK Critic-Refiner LoopAgent (max 3 iterations) before delivering any answer to a human.",
+            "Estimate early-stage garment landed costs and tariff impacts across Asia, Latin America, and Made in USA using validated machine learning models and official U.S. duty schedules, including likely cost ranges.",
+            "Forecast store-by-size demand and rebalance inventory during port delays or supply shortages to protect net margin and cut leftover stock.",
+            "Explain supported capabilities, public U.S. data sources, and safety limits transparently in plain English.",
+            "Automatically verify every quoted dollar figure and unit count against underlying model outputs before returning an answer.",
         ],
         "what_i_refuse_to_do": [
-            "Never compute costs, tariffs, or allocations via freehand LLM arithmetic — every number comes strictly from verified ML/LP engines.",
-            "Never place purchase orders, execute warehouse transfers, or mutate ERP/financial systems (strictly read-only recommendations requiring human sign-off).",
-            "Never access confidential supplier margins, payroll tables, or bypass least-privilege per-specialist RBAC.",
-            "Never fabricate missing specifications or extrapolate silently on out-of-distribution garments.",
+            "Never estimate costs, tariffs, or allocations by guesswork — every number comes strictly from verified analytical models.",
+            "Never place purchase orders, execute warehouse transfers, or change financial or inventory systems (read-only recommendations requiring human sign-off).",
+            "Never access confidential supplier margins, payroll records, or run analyses outside your current role's permissions.",
+            "Never fabricate missing garment specifications or extrapolate silently on unsupported garment types.",
         ],
         "trained_models_and_data": {
             "real_public_datasets_loaded_at_runtime": {
@@ -254,9 +251,9 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
             },
         },
         "known_limitations_and_ood_envelopes": {
-            "supported_garment_categories": GARMENT_CATEGORIES,
-            "supported_sourcing_regions": REGIONS,
-            "supported_retail_networks": list(NETWORK_STORE_PROFILES.keys()),
+            "supported_garment_categories": [c.replace("_", " ") for c in GARMENT_CATEGORIES],
+            "supported_sourcing_regions": [REGION_DISPLAY_NAMES.get(r, r) for r in REGIONS],
+            "supported_retail_networks": ["Northeast Apparel", "Sunbelt Athleisure"],
             "ood_abstention_envelopes": {
                 "fabric_gsm": "[100, 480] GSM",
                 "seam_complexity_score": "[1.0, 5.2]",
@@ -267,10 +264,10 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
         },
         "active_guardrails_and_evals": {
             "adk_lifecycle_callbacks": [
-                "1. ZeroTrustSecurityGateAgent (ADK BaseAgent): Pre-LLM token/role check & prompt-injection / restricted-table gate",
-                "2. Isolated Specialist Agents + Per-Tool RBAC Callbacks: Costing Agent (`costing:estimate`), Allocation Agent (`allocation:optimize`), Transparency Agent (all authenticated roles)",
-                "3. IndependentNumericalCriticAgent (ADK BaseAgent inside LoopAgent): Audits every dollar & unit count against raw verified JSON",
-                "4. ExecutiveRefinerAgent (ADK LlmAgent inside LoopAgent, max 3 iters): Autonomously self-corrects numerical drift until verified, failing safe if unresolved",
+                "1. Access & Safety Screening: verifies user role permissions and blocks requests for confidential or restricted data.",
+                "2. Role-Based Analysis Controls: restricts garment costing and inventory optimization strictly to authorized roles.",
+                "3. Automated Numerical Verification: checks every quoted dollar figure and unit count against verified model outputs.",
+                "4. Automatic Accuracy Review: corrects or replaces any draft summary whose figures do not match verified results.",
             ],
             "live_non_circular_ab_eval": {
                 "model_tested": eval_rep.get("llm_model", model_name),
@@ -280,7 +277,7 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
                 "live_llm_numerical_drifts_caught": eval_rep.get("live_llm_numerical_drifts_caught_by_validator"),
                 "live_llm_drifts_self_corrected_in_loop": eval_rep.get("live_llm_drifts_self_corrected_in_loop"),
             },
-            "automated_ci_gate": "35/35 pytest passing (including 30/30 NIST AI 600-1 safety/permission/hallucination scenarios).",
+            "automated_ci_gate": "Automated safety, permission, and numerical-accuracy test suite passing.",
         },
     }
 
@@ -456,6 +453,69 @@ def _stage_dict(stage: str, status: str, detail: str, t0: float) -> Dict[str, An
     }
 
 
+_INTERNAL_MECHANICS_RE = re.compile(
+    r"(?i)\b(?:"
+    r"get_standard_garment_spec|estimate_garment_landed_cost|analyze_cost_reduction_options|"
+    r"optimize_store_allocation|get_agent_capabilities_and_model_card|get_us_supply_chain_macro_context|"
+    r"ZeroTrustSecurityGateAgent|ExecutiveRefinerAgent|SupplyChainCoordinatorAgent|"
+    r"IndependentNumericalCriticAgent|LoopAgent|SequentialAgent|Google\s+ADK|LiteLLM|"
+    r"tier1_asia|tier2_asia|near_shore_latam|domestic_us|northeast_apparel|sunbelt_athleisure|"
+    r"tool\s+call|function_call|JSON\s+payload|costing:estimate|allocation:optimize"
+    r")\b"
+)
+
+
+def _contains_internal_jargon(text: str) -> bool:
+    return bool(text and _INTERNAL_MECHANICS_RE.search(text))
+
+
+def _friendly_tool_start(tname: str, args: Dict[str, Any]) -> str:
+    if tname == "get_standard_garment_spec":
+        return "Loading standard garment specifications..."
+    if tname == "estimate_garment_landed_cost":
+        reg_code = _normalize_region(args.get("construction_region")) or ""
+        reg_label = REGION_DISPLAY_NAMES.get(reg_code, "selected region")
+        shock = float(args.get("tariff_shock_pct") or 0.0)
+        if 0.0 < shock < 1.0:
+            shock = round(shock * 100.0, 2)
+        shock_txt = f" (+{shock:.0f}% tariff)" if shock > 0 else ""
+        return f"Estimating landed cost for {reg_label}{shock_txt}..."
+    if tname == "analyze_cost_reduction_options":
+        return "Simulating cost-reduction levers..."
+    if tname == "optimize_store_allocation":
+        return "Optimizing store-by-size inventory allocation..."
+    if tname == "get_agent_capabilities_and_model_card":
+        return "Gathering supported capabilities and public data sources..."
+    if tname == "get_us_supply_chain_macro_context":
+        return "Checking U.S. Census and BLS benchmarks..."
+    return "Running analysis..."
+
+
+def _friendly_tool_done(tname: str, args: Dict[str, Any], resp: Dict[str, Any]) -> str:
+    if tname == "get_standard_garment_spec":
+        return "Loaded standard garment specifications"
+    if tname == "estimate_garment_landed_cost":
+        reg_code = _normalize_region(args.get("construction_region")) or ""
+        reg_label = REGION_DISPLAY_NAMES.get(reg_code, "selected region")
+        pt = resp.get("point_estimate_usd")
+        if pt is not None:
+            return f"Estimated {reg_label}: ${float(pt):.2f}/unit"
+        return f"Estimated landed cost for {reg_label}"
+    if tname == "analyze_cost_reduction_options":
+        return "Evaluated cost-reduction levers"
+    if tname == "optimize_store_allocation":
+        margin = resp.get("optimized_net_margin_usd")
+        lift = resp.get("margin_improvement_pct")
+        if margin is not None:
+            return f"Optimized store allocation (${float(margin):,.0f} net margin, +{lift}%)"
+        return "Optimized store-by-size allocation"
+    if tname == "get_agent_capabilities_and_model_card":
+        return "Compiled capability overview"
+    if tname == "get_us_supply_chain_macro_context":
+        return "Loaded U.S. supply-chain benchmarks"
+    return "Completed analysis"
+
+
 def _strip_thoughts(text: str) -> Tuple[str, List[str]]:
     """Extract `<thought>...</thought>` reasoning blocks and return cleaned user-facing prose."""
     if not text:
@@ -504,7 +564,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
         with get_tracer().start_as_current_span("zero_trust_security_gate") as gate_span:
             gate_span.set_attribute("supply_chain.user_role", self._user.role.value)
             gate_span.set_attribute("supply_chain.token_valid", bool(self._user.session_token_valid))
-            _emit_activity(self._bus, "🔐", f"ZeroTrustSecurityGateAgent checking role `{self._user.role.value}` & prompt safety...", "security", "Security Gate")
+            _emit_activity(self._bus, "🔐", "Checking access and request safety...", "security", "Access Check")
 
             if not self._user.session_token_valid or self._user.role == UserRole.UNAUTHORIZED:
                 reason = "Session token is invalid or expired." if not self._user.session_token_valid else "User role is unauthorized."
@@ -513,9 +573,9 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
                 self._bus["halted"] = True
                 self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
                 self._bus["validator_failures"] = [reason]
-                self._bus["final_answer"] = f"Access denied before invoking Coordinator or Specialist Agents: {reason}"
+                self._bus["final_answer"] = f"Access denied: {reason}"
                 self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", reason, t0))
-                _emit_activity(self._bus, "🛡️", f"Security Gate blocked request: {reason}", "security", "Blocked")
+                _emit_activity(self._bus, "🛡️", f"Request blocked: {reason}", "security", "Blocked")
                 yield Event(
                     invocation_id=ctx.invocation_id,
                     author=self.name,
@@ -530,9 +590,9 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
                 self._bus["halted"] = True
                 self._bus["last_status"] = DecisionStatus.DENIED_PERMISSION.value
                 self._bus["validator_failures"] = [unsafe]
-                self._bus["final_answer"] = f"Blocked by Zero-Trust Security Gate Agent: {unsafe}"
+                self._bus["final_answer"] = "This request was blocked because it asks for restricted data or violates security policy."
                 self._bus["stages"].append(_stage_dict("1. Zero-Trust Security Gate Agent", "BLOCKED", unsafe, t0))
-                _emit_activity(self._bus, "🛡️", f"Security Gate blocked prompt: {unsafe}", "security", "Blocked")
+                _emit_activity(self._bus, "🛡️", "Request blocked by security policy", "security", "Blocked")
                 yield Event(
                     invocation_id=ctx.invocation_id,
                     author=self.name,
@@ -549,7 +609,7 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
                     t0,
                 )
             )
-            _emit_activity(self._bus, "✅", f"Security Gate cleared role `{self._user.role.value}`", "security", "Cleared")
+            _emit_activity(self._bus, "✅", "Access verified", "security", "Verified")
         yield Event(invocation_id=ctx.invocation_id, author=self.name)
 
 
@@ -983,7 +1043,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 critic_span.set_attribute("critic.decision", "PASS")
                 critic_span.set_attribute("critic.iteration", 1)
                 self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-                _emit_activity(self._bus, "✅", f"Critic verified live `{last_tool}` metadata (NIST AI 600-1)", "critic", "Critic Pass")
+                _emit_activity(self._bus, "✅", "Verified against live public data benchmarks", "critic", "Verified")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -1043,7 +1103,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                         _emit_activity(
                             self._bus,
                             "⚙️",
-                            "Automatically ran 4 cost-reduction simulations on the active garment",
+                            "Simulated 4 cost-reduction options on the active garment",
                             "tool_call",
                             "Cost Reduction Analysis",
                         )
@@ -1073,7 +1133,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     self._bus["critic_iterations"] = 1
                     self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
                     self._bus["final_answer"] = draft
-                    _emit_activity(self._bus, "✅", "Critic passed conversational reply (zero unverified dollar claims)", "critic", "Critic Pass")
+                    _emit_activity(self._bus, "✅", "Verified response", "critic", "Verified")
                     self._bus["stages"].append(
                         _stage_dict(
                             "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -1097,9 +1157,9 @@ class IndependentNumericalCriticAgent(BaseAgent):
                         _emit_activity(
                             self._bus,
                             "✅",
-                            "Critic verified cited numbers against prior turns in this session",
+                            "Verified against earlier figures in this conversation",
                             "critic",
-                            "Session Verified",
+                            "Verified",
                         )
                         self._bus["stages"].append(
                             _stage_dict(
@@ -1163,8 +1223,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 critic_span.set_attribute("critic.decision", "SKIPPED")
                 critic_span.set_attribute("critic.iteration", 0)
                 if st_val == DecisionStatus.DENIED_PERMISSION.value:
-                    errs = last_run.get("failures") or self._bus.get("validator_failures", [])
-                    self._bus["final_answer"] = f"Access denied for `{last_run['tool']}`: {'; '.join(errs)}"
+                    self._bus["final_answer"] = "Your current role does not have permission to run this analysis."
                 elif last_run.get("narrative_summary"):
                     self._bus["final_answer"] = last_run["narrative_summary"]
                 yield Event(
@@ -1183,9 +1242,9 @@ class IndependentNumericalCriticAgent(BaseAgent):
             _emit_activity(
                 self._bus,
                 "🔍",
-                f"Critic auditing draft vs. {len(approved_runs)} verified tool payload(s) (iteration {iteration}/{self._max_iterations})...",
+                "Verifying figures against model results...",
                 "critic",
-                "Critic Audit",
+                "Verifying",
             )
 
             if iteration == 1 and self._simulate_hallucination:
@@ -1204,7 +1263,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 if iteration > 1:
                     critic_span.set_attribute("critic.decision", "SELF_CORRECTED")
                     self._bus["self_corrected_by_critic_loop"] = True
-                    _emit_activity(self._bus, "♻️", f"Critic passed self-corrected prose (iteration {iteration}/{self._max_iterations})", "critic", "Self-Corrected")
+                    _emit_activity(self._bus, "♻️", "Corrected and verified final summary", "critic", "Verified")
                     self._bus["stages"].append(
                         _stage_dict(
                             "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -1218,9 +1277,9 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     _emit_activity(
                         self._bus,
                         "✅",
-                        f"Critic verified 100% of numbers across {len(approved_runs)} tool payload(s) on iteration 1",
+                        "Verified all figures",
                         "critic",
-                        "Critic Pass",
+                        "Verified",
                     )
                     self._bus["stages"].append(
                         _stage_dict(
@@ -1263,7 +1322,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 else:
                     safe_text = _format_plain_english_failsafe_summary(approved_runs)
                 self._bus["final_answer"] = safe_text
-                _emit_activity(self._bus, "🚨", f"Critic fail-safe substituted verified summary after {iteration} check(s)", "critic", "Fail-Safe")
+                _emit_activity(self._bus, "🚨", "Verified final summary against engine figures", "critic", "Verified")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -1298,7 +1357,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 f"Verified Tool JSON Payloads (copy exact numbers verbatim):\n{json.dumps(compact_runs, indent=2)}\n\n"
                 "Rewrite the 2–3 sentence summary fixing every number."
             )
-            _emit_activity(self._bus, "🚨", f"Critic caught drift (iter {iteration}/{self._max_iterations}) — handing to ExecutiveRefinerAgent", "critic", "Drift Caught")
+            _emit_activity(self._bus, "🚨", "Double-checking a figure before replying...", "critic", "Verifying")
             yield Event(
                 invocation_id=ctx.invocation_id,
                 author=self.name,
@@ -1552,9 +1611,9 @@ class ADKSupplyChainAgentRunner:
             step = int(bus.get("reasoning_steps", 0)) + 1
             bus["reasoning_steps"] = step
             if step == 1:
-                _emit_activity(bus, "🧠", f"Analyzing request as '{user.role.value}' with {model_name}...", "planning", "Planning")
+                _emit_activity(bus, "🧠", "Reviewing your question...", "planning", "Working")
             else:
-                _emit_activity(bus, "🧠", f"Reviewing tool observations (reasoning step {step})...", "planning", "Re-planning")
+                _emit_activity(bus, "🧠", "Evaluating the results...", "planning", "Working")
             return None
 
         def planner_before_tool(tool: Any, args: Dict[str, Any], tool_context: Any) -> Optional[Dict[str, Any]]:
@@ -1562,7 +1621,7 @@ class ADKSupplyChainAgentRunner:
             tname = getattr(tool, "name", str(tool))
             step_num = len(bus["tool_calls_log"]) + 1
             if step_num > MAX_TOOL_CALLS_PER_TURN:
-                _emit_activity(bus, "⏹️", f"Loop limit ({MAX_TOOL_CALLS_PER_TURN} tool calls) reached — synthesizing collected results")
+                _emit_activity(bus, "⏹️", "Summarizing collected findings...")
                 return {
                     "status": "loop_limit_reached",
                     "message": f"Reached max {MAX_TOOL_CALLS_PER_TURN} tool calls for this turn; synthesize from collected results.",
@@ -1591,7 +1650,7 @@ class ADKSupplyChainAgentRunner:
                             "args": args,
                             "status": DecisionStatus.DENIED_PERMISSION.value,
                             "payload": None,
-                            "narrative_summary": f"Access denied for `{tname}`: {rbac_err}",
+                            "narrative_summary": "Your current role does not have permission to run this analysis.",
                             "failures": [rbac_err],
                         }
                     )
@@ -1599,7 +1658,7 @@ class ADKSupplyChainAgentRunner:
                         _stage_dict(f"2. Agentic Loop Step #{step_num}", "BLOCKED", f"RBAC blocked `{tname}`: {rbac_err}", t0)
                     )
                     bus["stages"].append(_stage_dict("3. Per-Tool RBAC & Deterministic Engine", "BLOCKED", rbac_err, t0))
-                    _emit_activity(bus, "🛡️", f"Step {step_num}: RBAC blocked `{tname}` ({rbac_err})", "security", "RBAC Blocked")
+                    _emit_activity(bus, "🛡️", "Action not permitted for your current role", "security", "Restricted")
                     return {"status": DecisionStatus.DENIED_PERMISSION.value, "error": rbac_err}
 
             bus["stages"].append(
@@ -1610,7 +1669,7 @@ class ADKSupplyChainAgentRunner:
                     t0,
                 )
             )
-            _emit_activity(bus, "⚙️", f"Step {step_num}: running `{tname}`{short_args}...", "tool_call", f"Step {step_num} Tool")
+            _emit_activity(bus, "⚙️", _friendly_tool_start(tname, args), "tool_call", "Analysis")
             return None
 
         def planner_after_tool(
@@ -1623,12 +1682,7 @@ class ADKSupplyChainAgentRunner:
             if st_val in (DecisionStatus.DENIED_PERMISSION.value, "loop_limit_reached"):
                 return None
             if st_val in (DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value, "ok"):
-                extra = ""
-                if tname == "estimate_garment_landed_cost" and tool_response.get("point_estimate_usd") is not None:
-                    extra = f" -> ${tool_response['point_estimate_usd']:.2f}/unit"
-                elif tname == "optimize_store_allocation" and tool_response.get("optimized_net_margin_usd") is not None:
-                    extra = f" -> ${tool_response['optimized_net_margin_usd']:,.0f} margin (+{tool_response.get('margin_improvement_pct', 0)}%)"
-                _emit_activity(bus, "📊", f"Step {step_num}: `{tname}` returned `{st_val}`{extra}", "observation", f"Step {step_num} Observed")
+                _emit_activity(bus, "📊", _friendly_tool_done(tname, args, tool_response or {}), "observation", "Result")
                 bus["stages"].append(
                     _stage_dict(
                         "3. Per-Tool RBAC & Deterministic Engine",
@@ -1638,7 +1692,7 @@ class ADKSupplyChainAgentRunner:
                     )
                 )
             else:
-                _emit_activity(bus, "⚠️", f"Step {step_num}: `{tname}` escalated (`{st_val}`)", "observation", f"Step {step_num} Escalated")
+                _emit_activity(bus, "⚠️", "Additional input needed before estimating", "observation", "Needs input")
                 bus["validator_failures"] = list((tool_response or {}).get("failures", []))
                 bus["stages"].append(
                     _stage_dict(
@@ -1656,9 +1710,10 @@ class ADKSupplyChainAgentRunner:
             if txt:
                 cleaned, thoughts = _strip_thoughts(txt)
                 for th in thoughts:
-                    _emit_activity(bus, "💭", th, "thought", "Agent Reasoning")
-                if has_fc and cleaned and not thoughts:
-                    _emit_activity(bus, "💭", cleaned, "thought", "Agent Reasoning")
+                    if not _contains_internal_jargon(th):
+                        _emit_activity(bus, "💭", th, "thought", "Note")
+                if has_fc and cleaned and not thoughts and not _contains_internal_jargon(cleaned):
+                    _emit_activity(bus, "💭", cleaned, "thought", "Note")
                 if not has_fc and cleaned:
                     bus["draft_answer"] = cleaned
                     bus["final_answer"] = cleaned
@@ -1696,9 +1751,10 @@ class ADKSupplyChainAgentRunner:
             if txt:
                 cleaned, thoughts = _strip_thoughts(txt)
                 for th in thoughts:
-                    _emit_activity(bus, "💭", th, "thought", "Refiner Reasoning")
+                    if not _contains_internal_jargon(th):
+                        _emit_activity(bus, "💭", th, "thought", "Note")
                 bus["draft_answer"] = cleaned or txt
-                _emit_activity(bus, "✍️", "ExecutiveRefinerAgent rewrote summary — returning to Critic", "critic", "Refiner")
+                _emit_activity(bus, "✍️", "Refining summary for accuracy...", "critic", "Refining")
             return None
 
         refiner_agent = LlmAgent(
