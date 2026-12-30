@@ -76,3 +76,25 @@ def test_traces_and_sse_blocked_stream():
             break
     else:
         raise AssertionError("Missing SSE result event")
+
+
+def test_api_optimize_allocation_and_sample_batch():
+    r_samp = client.get("/api/batch-score-sample")
+    assert r_samp.status_code == 200
+    sdata = r_samp.json()
+    assert sdata["source"] == "garment_bom_template.csv"
+    assert len(sdata["rows"]) == 4
+    assert all(row["landed_usd"] is not None for row in sdata["rows"])
+
+    r_lp = client.post(
+        "/api/optimize-allocation",
+        json={"network_name": "northeast_apparel", "supply_factor": 0.75, "min_presentation_per_store_size": 2},
+    )
+    assert r_lp.status_code == 200
+    lp = r_lp.json()
+    assert lp["status"] == "approved_for_human_review"
+    assert lp["payload"]["optimized_net_margin_usd"] > 0
+    assert len(lp["payload"]["allocations"]) > 0
+
+    r_bad = client.post("/api/optimize-allocation", json={"network_name": "unknown_net", "supply_factor": 0.75})
+    assert r_bad.status_code == 400

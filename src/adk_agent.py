@@ -53,6 +53,7 @@ from data.synthetic_garments import FABRIC_TYPES, GARMENT_CATEGORIES, REGIONS, S
 from data.synthetic_retail_network import NATIONAL_STATIC_CURVE, NETWORK_STORE_PROFILES, SIZES
 from src.otel_tracing import get_trace_spans, get_tracer, setup_otel_tracing
 from src.router_validator import RESTRICTED_QUERY_PATTERNS, SupplyChainOrchestrator
+from src.web_search import search_public_trade_and_tariffs
 from src.schemas import (
     AllocationRequestInput,
     DecisionStatus,
@@ -130,15 +131,17 @@ CATEGORY_STANDARD_SPECS: Dict[str, Dict[str, Any]] = {
 }
 
 PLANNER_AGENT_INSTRUCTION = f"""You are a plain-English Supply-Chain AI Assistant running a multi-step Plan-Act-Observe loop in Google ADK.
-You have 6 governed tools:
+You have up to 7 governed tools:
 1. `get_standard_garment_spec(garment_category)`: Returns industry-standard baseline garment specs (fabric, GSM, seams, trims) for broad comparisons when the user doesn't specify every technical detail.
 2. `estimate_garment_landed_cost`: ML landed-cost & USITC tariff estimator.
    - Accepts plain English or enum values (e.g., "Asia", "Latin America", "Made in USA", "fleece hoodie").
-   - Pass `tariff_shock_pct` as percentage points (e.g., 25.0 for +25%).
+   - Automatically applies official USITC HTS Chapters 61 & 62 baseline duties when `tariff_shock_pct=0.0` (Made in USA = 0%). Do NOT invent extra tariff shocks unless the user explicitly asks to stress-test a tariff increase.
+   - Pass `tariff_shock_pct` as percentage points (e.g., 25.0 for +25%) ONLY for explicit what-if shock requests.
 3. `analyze_cost_reduction_options(focus)`: Runs 4 verified what-if simulations on the active garment from this conversation (simpler construction, higher volume, fewer trims, lower-labor region) and returns exact dollar savings!
 4. `optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer (`northeast_apparel` or `sunbelt_athleisure`). "25% shortage" -> supply_factor=0.75, "15% delay" -> 0.85, "zero supply" -> 0.0.
 5. `get_agent_capabilities_and_model_card`: Live System & Model Card (data sources, ML models, guardrails).
 6. `get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/wages & UCI #597 macro statistics.
+7. `search_live_trade_and_tariffs(query)` (when enabled): Privacy-screened live lookup across the official USITC HTS REST API and public web search for current U.S. apparel tariff rates, Section 301 updates, HTS guidance, or port advisories. Cite titles/URLs cleanly in plain English.
 
 STRICT RULES:
 1. PLAIN ENGLISH ONLY: NEVER write raw internal codes like `tier1_asia`, `near_shore_latam`, `domestic_us`, `recycled_poly_fleece`, or `northeast_apparel` in your final reply. Always say "Asia", "Latin America", "Made in USA", "fleece hoodie", "Northeast stores", etc. NEVER mention internal tool names, function names, JSON payloads, APIs, agents, critics, models, or frameworks in your replies or thoughts (never say 'I will use estimate_garment_landed_cost', 'calling the tool', 'the JSON shows', or 'as an ADK agent'). Speak directly as a supply-chain advisor.
@@ -200,6 +203,7 @@ class AgentTurnResult:
     validator_failures: List[str] = field(default_factory=list)
     orchestrator_response: Optional[Dict[str, Any]] = None
     system_card_payload: Optional[Dict[str, Any]] = None
+    web_search_payload: Optional[Dict[str, Any]] = None
     stages: List[PipelineStageTrace] = field(default_factory=list)
     activity_log: List[Dict[str, Any]] = field(default_factory=list)
     trace_id: str = ""
@@ -430,6 +434,9 @@ def _make_litellm_model(
     api_key: Optional[str] = None,
 ) -> LiteLlm:
     if api_key:
+        if model.startswith("gemini/") or model.startswith("gemini-"):
+            model_id = model if model.startswith("gemini/") else f"gemini/{model}"
+            return LiteLlm(model=model_id, api_key=api_key, temperature=0.0)
         model_id = model if "/" in model else f"openai/{model}"
         return LiteLlm(model=model_id, api_base=base_url, api_key=api_key, temperature=0.0)
     os.environ["OLLAMA_API_BASE"] = base_url.rstrip("/")
@@ -457,6 +464,7 @@ _INTERNAL_MECHANICS_RE = re.compile(
     r"(?i)\b(?:"
     r"get_standard_garment_spec|estimate_garment_landed_cost|analyze_cost_reduction_options|"
     r"optimize_store_allocation|get_agent_capabilities_and_model_card|get_us_supply_chain_macro_context|"
+    r"search_live_trade_and_tariffs|"
     r"ZeroTrustSecurityGateAgent|ExecutiveRefinerAgent|SupplyChainCoordinatorAgent|"
     r"IndependentNumericalCriticAgent|LoopAgent|SequentialAgent|Google\s+ADK|LiteLLM|"
     r"tier1_asia|tier2_asia|near_shore_latam|domestic_us|northeast_apparel|sunbelt_athleisure|"
@@ -488,6 +496,8 @@ def _friendly_tool_start(tname: str, args: Dict[str, Any]) -> str:
         return "Gathering supported capabilities and public data sources..."
     if tname == "get_us_supply_chain_macro_context":
         return "Checking U.S. Census and BLS benchmarks..."
+    if tname == "search_live_trade_and_tariffs":
+        return "Searching live public trade & USITC tariff sources..."
     return "Running analysis..."
 
 
@@ -513,6 +523,13 @@ def _friendly_tool_done(tname: str, args: Dict[str, Any], resp: Dict[str, Any]) 
         return "Compiled capability overview"
     if tname == "get_us_supply_chain_macro_context":
         return "Loaded U.S. supply-chain benchmarks"
+    if tname == "search_live_trade_and_tariffs":
+        if resp.get("status") == "offline":
+            return "Live web search unavailable; using built-in U.S. schedules"
+        if resp.get("status") == "blocked":
+            return "Search blocked by privacy policy"
+        total = int(resp.get("total_results") or 0)
+        return f"Found {total} public trade/tariff reference(s)"
     return "Completed analysis"
 
 
@@ -774,6 +791,7 @@ def _validate_multi_tool_narrative(
     orch: SupplyChainOrchestrator,
     candidate_text: str,
     approved_runs: List[Dict[str, Any]],
+    require_all_regions: bool = True,
 ) -> Tuple[bool, List[str]]:
     """Validate candidate prose against the UNION of verified numbers & ranking from 1+ approved tool runs."""
     if len(approved_runs) == 1 and approved_runs[0]["tool"] in ("estimate_garment_landed_cost", "optimize_store_allocation"):
@@ -890,6 +908,8 @@ def _validate_multi_tool_narrative(
                             best_pos = (pos, reg)
             return best_pos[1] if best_pos else None
 
+        ranking_kws = ("lowest", "cheapest", "best option", "most cost-effective", "most affordable")
+        ranking_kw_re = r"\b(?:lowest|cheapest|best option|most cost-effective|most affordable)\b"
         ranking_err: Optional[str] = None
         for line in (candidate_text or "").splitlines():
             l_low = line.lower().strip()
@@ -905,18 +925,18 @@ def _validate_multi_tool_narrative(
                     )
                     break
                 continue
-            if any(kw in l_low for kw in ("lowest", "cheapest", "best option")):
+            if any(kw in l_low for kw in ranking_kws):
                 # Check each clause separated by contrast markers first
                 clauses = re.split(
                     r"(?i)\b(?:followed by|compared (?:with|to)|instead of|rather than|vs\.?|versus|whereas|while)\b",
                     l_low,
                 )
                 for clause in clauses:
-                    if not any(kw in clause for kw in ("lowest", "cheapest", "best option")):
+                    if not any(kw in clause for kw in ranking_kws):
                         continue
-                    if re.search(r"\b(?:not|never)\s+(?:the\s+)?(?:lowest|cheapest|best)\b", clause):
+                    if re.search(r"\b(?:not|never)\s+(?:the\s+)?(?:lowest|cheapest|best|most cost-effective|most affordable)\b", clause):
                         continue
-                    kw_m = re.search(r"\b(?:lowest|cheapest|best option)\b", clause)
+                    kw_m = re.search(ranking_kw_re, clause)
                     after_reg = _first_region_in(clause[kw_m.end():]) if kw_m else None
                     before_reg = _last_region_in(clause[: kw_m.start()]) if kw_m else None
                     subject_reg = after_reg or before_reg or _first_region_in(l_low)
@@ -931,6 +951,20 @@ def _validate_multi_tool_narrative(
                     break
         if ranking_err:
             failures.append(ranking_err)
+        if require_all_regions:
+            txt_low = (candidate_text or "").lower()
+            for r in costing_runs:
+                reg_code = _normalize_region(r["args"].get("construction_region")) or ""
+                if not reg_code:
+                    continue
+                pt_val = float(r["payload"]["point_estimate_usd"])
+                lbl = REGION_DISPLAY_NAMES.get(reg_code, reg_code)
+                has_name = _sentence_mentions_region(txt_low, reg_code)
+                has_price = f"{pt_val:.2f}" in txt_low
+                if not has_name and not has_price:
+                    failures.append(
+                        f"Completeness mismatch: omitted {lbl} (${pt_val:.2f}) from the comparison."
+                    )
     if has_alloc:
         found_units = [
             int(m.replace(",", ""))
@@ -1035,15 +1069,21 @@ class IndependentNumericalCriticAgent(BaseAgent):
             critic_span.set_attribute("critic.tool", str(last_tool or ""))
             critic_span.set_attribute("critic.operational_tool_runs", len(all_runs))
 
-            # Case B: Only transparency / macro metadata tools ran (no costing/allocation payloads)
+            # Case B: Only transparency / macro / live public trade search tools ran (no costing/allocation payloads)
             if not all_runs and (
                 self._bus.get("system_card_payload") is not None
-                or last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context")
+                or self._bus.get("web_search_payload") is not None
+                or last_tool in ("get_agent_capabilities_and_model_card", "get_us_supply_chain_macro_context", "search_live_trade_and_tariffs")
             ):
                 critic_span.set_attribute("critic.decision", "PASS")
                 critic_span.set_attribute("critic.iteration", 1)
                 self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
-                _emit_activity(self._bus, "✅", "Verified against live public data benchmarks", "critic", "Verified")
+                msg = (
+                    "Verified against live public trade sources"
+                    if last_tool == "search_live_trade_and_tariffs"
+                    else "Verified against live public data benchmarks"
+                )
+                _emit_activity(self._bus, "✅", msg, "critic", "Verified")
                 self._bus["stages"].append(
                     _stage_dict(
                         "4. Critic-Refiner Loop (ADK LoopAgent)",
@@ -1145,9 +1185,9 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
                     return
 
-                # Allow follow-ups like "what do I need to approve?" to cite verified numbers from prior turns in this session!
+                # Allow follow-ups like "what do I need to approve?" or "so which one should I choose?" to cite verified numbers from prior turns!
                 if draft and has_dollars and prior_runs:
-                    ok_mem, mem_failures = _validate_multi_tool_narrative(self._orch, draft, prior_runs)
+                    ok_mem, mem_failures = _validate_multi_tool_narrative(self._orch, draft, prior_runs, require_all_regions=False)
                     if ok_mem:
                         critic_span.set_attribute("critic.decision", "SESSION_MEMORY_PASS")
                         critic_span.set_attribute("critic.iteration", 1)
@@ -1379,6 +1419,7 @@ class ADKSupplyChainAgentRunner:
         base_url: str = DEFAULT_OLLAMA_BASE_URL,
         api_key: Optional[str] = None,
         session_service: Optional[InMemorySessionService] = None,
+        session_memory: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.model = model
@@ -1386,7 +1427,7 @@ class ADKSupplyChainAgentRunner:
         self.api_key = api_key
         self._litellm = _make_litellm_model(model=model, base_url=base_url, api_key=api_key)
         self.session_service = session_service or InMemorySessionService()
-        self._session_memory: Dict[str, Dict[str, Any]] = {}
+        self._session_memory: Dict[str, Dict[str, Any]] = session_memory if session_memory is not None else {}
         setup_otel_tracing()
 
     def _build_multi_agent_workflow(
@@ -1396,6 +1437,7 @@ class ADKSupplyChainAgentRunner:
         image: Optional[Image.Image] = None,
         simulate_hallucination: bool = False,
         simulate_tool_error: bool = False,
+        web_search_enabled: bool = True,
     ) -> SequentialAgent:
         orch = self.orchestrator
         model_name = self.model
@@ -1407,6 +1449,7 @@ class ADKSupplyChainAgentRunner:
             "optimize_store_allocation": "allocation:optimize",
             "get_agent_capabilities_and_model_card": None,
             "get_us_supply_chain_macro_context": None,
+            "search_live_trade_and_tariffs": None,
         }
 
         # --- TOOL 0: INDUSTRY-STANDARD GARMENT SPEC HELPER ---
@@ -1602,6 +1645,18 @@ class ADKSupplyChainAgentRunner:
             bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
             return prov
 
+        def search_live_trade_and_tariffs(query: str) -> Dict[str, Any]:
+            """Search official USITC HTS REST API and public web sources for current U.S.
+            apparel tariff rates, Section 301 updates, HTS guidance, or port advisories.
+            Strictly read-only and privacy-screened (no confidential/internal data sent externally).
+            """
+            res = search_public_trade_and_tariffs(query)
+            bus["last_tool_name"] = "search_live_trade_and_tariffs"
+            bus["last_tool_args"] = {"query": query}
+            bus["web_search_payload"] = res
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            return res
+
         # --- MULTI-STEP PLAN-ACT-OBSERVE CALLBACKS (PER-TOOL RBAC + LOOP BUDGET) ---
         def planner_before_model(callback_context: Any, llm_request: Any) -> Optional[LlmResponse]:
             if bus.get("halted"):
@@ -1719,19 +1774,23 @@ class ADKSupplyChainAgentRunner:
                     bus["final_answer"] = cleaned
             return None
 
+        planner_tools: List[Any] = [
+            get_standard_garment_spec,
+            estimate_garment_landed_cost,
+            analyze_cost_reduction_options,
+            optimize_store_allocation,
+            get_agent_capabilities_and_model_card,
+            get_us_supply_chain_macro_context,
+        ]
+        if web_search_enabled:
+            planner_tools.append(search_live_trade_and_tariffs)
+
         planner_agent = LlmAgent(
             name="supply_chain_agentic_planner",
             model=self._litellm,
             description="Autonomous multi-step Plan-Act-Observe agent invoking governed costing, allocation, transparency & macro tools.",
             instruction=PLANNER_AGENT_INSTRUCTION,
-            tools=[
-                get_standard_garment_spec,
-                estimate_garment_landed_cost,
-                analyze_cost_reduction_options,
-                optimize_store_allocation,
-                get_agent_capabilities_and_model_card,
-                get_us_supply_chain_macro_context,
-            ],
+            tools=planner_tools,
             before_model_callback=planner_before_model,
             before_tool_callback=planner_before_tool,
             after_tool_callback=planner_after_tool,
@@ -1870,6 +1929,7 @@ class ADKSupplyChainAgentRunner:
         session_id: Optional[str] = None,
         on_event: Optional[Callable[[str, str], None]] = None,
         on_trace_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+        web_search_enabled: bool = True,
     ) -> AgentTurnResult:
         """Condition B: Multi-Step Google ADK Agentic Loop + Self-Correcting Critic Loop."""
         t0 = time.perf_counter()
@@ -1894,6 +1954,7 @@ class ADKSupplyChainAgentRunner:
             "last_tool_args": {},
             "last_orchestrator_response": None,
             "system_card_payload": None,
+            "web_search_payload": None,
             "last_status": None,
             "draft_answer": "",
             "raw_llm_summary": None,
@@ -1909,6 +1970,7 @@ class ADKSupplyChainAgentRunner:
             image=image,
             simulate_hallucination=simulate_hallucination,
             simulate_tool_error=simulate_tool_error,
+            web_search_enabled=web_search_enabled,
         )
         adk_prompt = user_prompt
         if mem.get("last_summary") and not check_prompt_safety(user_prompt):
@@ -1998,6 +2060,7 @@ class ADKSupplyChainAgentRunner:
             validator_failures=list(bus.get("validator_failures") or []),
             orchestrator_response=bus.get("last_orchestrator_response"),
             system_card_payload=bus.get("system_card_payload"),
+            web_search_payload=bus.get("web_search_payload"),
             stages=stages,
             activity_log=list(bus.get("activity_log") or []),
             trace_id=trace_id,

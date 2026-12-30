@@ -28,6 +28,7 @@ from src.adk_agent import (
     ADKSupplyChainAgentRunner,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
+    _build_allocation_request_from_args,
     detect_ollama_status,
 )
 from src.allocation_engine import RetailAllocationEngine
@@ -65,6 +66,7 @@ _orch = SupplyChainOrchestrator(
 )
 _real_uci_ml = train_real_uci_factory_model(seed=42)
 _session_service = InMemorySessionService()
+_session_memory: Dict[str, Dict[str, Any]] = {}
 
 
 class ChatStreamRequest(BaseModel):
@@ -76,6 +78,13 @@ class ChatStreamRequest(BaseModel):
     base_url: Optional[str] = None
     api_key: Optional[str] = None
     compare_ab: bool = False
+    web_search_enabled: bool = True
+
+
+class AllocationOptimizeRequest(BaseModel):
+    network_name: str = "northeast_apparel"
+    supply_factor: float = 0.75
+    min_presentation_per_store_size: int = 2
 
 
 def _sse_frame(event_name: str, payload: Any) -> str:
@@ -135,6 +144,7 @@ async def api_chat_stream(req: ChatStreamRequest) -> StreamingResponse:
                 base_url=base_url,
                 api_key=api_key,
                 session_service=_session_service,
+                session_memory=_session_memory,
             )
             u_ctx = UserContext(
                 user_id="web-ui-user",
@@ -146,6 +156,7 @@ async def api_chat_stream(req: ChatStreamRequest) -> StreamingResponse:
                 user_prompt=prompt,
                 session_id=req.session_id,
                 on_trace_event=push_step,
+                web_search_enabled=bool(req.web_search_enabled),
             )
             ung_dict = None
             if req.compare_ab:
@@ -249,14 +260,7 @@ def api_download_template(filename: str) -> FileResponse:
     return FileResponse(path, media_type=ALLOWED_TEMPLATES[filename], filename=filename)
 
 
-@app.post("/api/batch-score")
-async def api_batch_score(file: UploadFile = File(...)) -> Dict[str, Any]:
-    raw = await file.read()
-    try:
-        up_df = pd.read_csv(io.BytesIO(raw))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid CSV file: {exc}")
-
+def _score_bom_dataframe(up_df: pd.DataFrame) -> List[Dict[str, Any]]:
     d_ctx = UserContext(user_id="web-csv-batch", role=UserRole.DESIGNER)
     rows: List[Dict[str, Any]] = []
     for idx, r in up_df.head(50).iterrows():
@@ -288,7 +292,49 @@ async def api_batch_score(file: UploadFile = File(...)) -> Dict[str, Any]:
                 "usa_usd": rp.get("domestic_us_comparison_usd"),
             }
         )
-    return {"rows": rows}
+    return rows
+
+
+@app.post("/api/batch-score")
+async def api_batch_score(file: UploadFile = File(...)) -> Dict[str, Any]:
+    raw = await file.read()
+    try:
+        up_df = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid CSV file: {exc}")
+    return {"rows": _score_bom_dataframe(up_df)}
+
+
+@app.get("/api/batch-score-sample")
+def api_batch_score_sample() -> Dict[str, Any]:
+    path = TEMPLATES_DIR / "garment_bom_template.csv"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Sample BOM CSV not found.")
+    up_df = pd.read_csv(path)
+    return {"rows": _score_bom_dataframe(up_df), "source": "garment_bom_template.csv"}
+
+
+@app.post("/api/optimize-allocation")
+def api_optimize_allocation(req: AllocationOptimizeRequest) -> Dict[str, Any]:
+    if req.network_name not in NETWORK_STORE_PROFILES:
+        raise HTTPException(status_code=400, detail=f"Unknown network: {req.network_name}")
+    alloc_req = _build_allocation_request_from_args(
+        {
+            "network_name": req.network_name,
+            "supply_factor": req.supply_factor,
+            "min_presentation_per_store_size": req.min_presentation_per_store_size,
+        },
+        scenario_id="WEB-LP-01",
+    )
+    resp = _orch.handle_allocation_request(
+        user=UserContext(user_id="web-alloc-ui", role=UserRole.INVENTORY_PLANNER),
+        req=alloc_req,
+    )
+    return {
+        "status": resp.status.value,
+        "payload": resp.raw_tool_payload,
+        "summary": resp.narrative_summary,
+    }
 
 
 @app.get("/api/traces")
