@@ -1,8 +1,14 @@
-"""Governed read-only public web & USITC HTS tariff search (stdlib only).
+"""Governed read-only live public trade, Federal Register & USITC HTS search (stdlib only).
 
-Queries official U.S. International Trade Commission (USITC) HTS REST API and
-public DuckDuckGo HTML search while strictly blocking confidential internal terms
-and degrading cleanly when offline or air-gapped.
+Queries three sanctioned public sources:
+  1. Official USITC HTS REST API (`hts.usitc.gov/reststop/search`) with automatic fallback
+     to built-in USITC HTS Chapters 61 & 62 baseline rates if the live API returns 503.
+  2. Official U.S. Federal Register REST API (`federalregister.gov/api/v1/documents.json`)
+     for USTR / USITC / tariff / import notices.
+  3. Public Google News RSS (`news.google.com/rss/search`) for recent trade & tariff news.
+
+Strictly blocks confidential/internal terms before any outbound call and degrades cleanly
+when offline or air-gapped.
 """
 
 from __future__ import annotations
@@ -12,10 +18,11 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
 
+from src.costing_engine import USITC_HTS_RATES
 from src.router_validator import RESTRICTED_QUERY_PATTERNS
 
 USER_AGENT = "SupplyChainAIWorkbench/1.0 (+https://github.com/kramanath6332/supply-chain-ai-eval-workbench)"
@@ -39,7 +46,14 @@ HTS_KEYWORDS = (
     "apparel",
     "garment",
     "tariff",
+    "hts",
+    "duty",
 )
+
+_STOPWORDS = {
+    "search", "live", "public", "sources", "for", "current", "what", "are", "the", "and",
+    "guidance", "about", "find", "check", "latest", "please", "with", "from", "into", "over",
+}
 
 
 def check_web_query_privacy(query: str) -> Optional[str]:
@@ -72,7 +86,55 @@ def _extract_hts_keyword(query: str) -> str:
     return "apparel"
 
 
-def _fetch_usitc_hts(keyword: str, timeout: float = 5.0, max_items: int = 3) -> List[Dict[str, str]]:
+def _extract_category_for_builtin(query: str) -> Optional[str]:
+    low = (query or "").lower()
+    if "hoodie" in low or "sweatshirt" in low or "fleece" in low:
+        return "fleece_hoodie"
+    if "tee" in low or "t-shirt" in low:
+        return "tee"
+    if "denim" in low or "jacket" in low:
+        return "denim_jacket"
+    if "shirt" in low or "poplin" in low or "woven" in low:
+        return "woven_shirt"
+    if "legging" in low or "active" in low:
+        return "active_legging"
+    if "coat" in low or "puffer" in low:
+        return "puffer_coat"
+    return None
+
+
+def _simplify_search_term(query: str, max_words: int = 5) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9.\s-]+", " ", query or "")
+    tokens = [t for t in cleaned.split() if t.lower() not in _STOPWORDS and len(t) > 1]
+    if not tokens:
+        return "apparel tariff"
+    return " ".join(tokens[:max_words])
+
+
+def _builtin_usitc_fallback(query: str, error_note: str = "") -> List[Dict[str, str]]:
+    cat = _extract_category_for_builtin(query)
+    targets = [(cat, USITC_HTS_RATES[cat])] if cat and cat in USITC_HTS_RATES else list(USITC_HTS_RATES.items())[:2]
+    src_note = (
+        f"Built-in USITC HTS Ch. 61/62 baseline ({error_note})"
+        if error_note
+        else "Built-in USITC HTS Ch. 61/62 baseline"
+    )
+    out: List[Dict[str, str]] = []
+    for cat_key, (hts_code, base_pct) in targets:
+        out.append(
+            {
+                "htsno": hts_code,
+                "description": f"{cat_key.replace('_', ' ').title()} — baseline U.S. MFN rate",
+                "general": f"{base_pct:.1f}%",
+                "special": "0% Made in USA; preferential rates may apply under CAFTA/USMCA",
+                "url": "https://hts.usitc.gov/",
+                "source": src_note,
+            }
+        )
+    return out
+
+
+def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> List[Dict[str, str]]:
     url = f"https://hts.usitc.gov/reststop/search?keyword={urllib.parse.quote(keyword)}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -89,7 +151,6 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 5.0, max_items: int = 3) -> 
         special = str(item.get("special") or "").strip()
         if not htsno and not desc:
             continue
-        # Prefer entries that carry an actual duty rate line
         if not general and len(out) >= 1:
             continue
         out.append(
@@ -99,6 +160,7 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 5.0, max_items: int = 3) -> 
                 "general": general,
                 "special": special[:180],
                 "url": "https://hts.usitc.gov/",
+                "source": "USITC HTS Live API",
             }
         )
         if len(out) >= max_items:
@@ -106,91 +168,73 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 5.0, max_items: int = 3) -> 
     return out
 
 
-class _DuckDuckGoHTMLParser(HTMLParser):
-    """Lightweight stdlib HTML parser for DuckDuckGo HTML result pages."""
-
-    def __init__(self, max_results: int = 4) -> None:
-        super().__init__()
-        self.max_results = max_results
-        self.results: List[Dict[str, str]] = []
-        self._in_title = False
-        self._in_snippet = False
-        self._current_title: List[str] = []
-        self._current_url = ""
-        self._current_snippet: List[str] = []
-
-    def _decode_ddg_url(self, href: str) -> str:
-        if not href:
-            return ""
-        if href.startswith("//"):
-            href = "https:" + href
-        parsed = urllib.parse.urlparse(href)
-        qs = urllib.parse.parse_qs(parsed.query)
-        if "uddg" in qs and qs["uddg"]:
-            return qs["uddg"][0]
-        return href
-
-    def _flush(self) -> None:
-        title = re.sub(r"\s+", " ", "".join(self._current_title)).strip()
-        snippet = re.sub(r"\s+", " ", "".join(self._current_snippet)).strip()
-        url = self._current_url.strip()
-        if title and url and len(self.results) < self.max_results:
-            self.results.append({"title": title[:180], "url": url, "snippet": snippet[:320]})
-        self._current_title = []
-        self._current_url = ""
-        self._current_snippet = []
-
-    def handle_starttag(self, tag: str, attrs: List[tuple[str, Optional[str]]]) -> None:
-        attr_map = {k: (v or "") for k, v in attrs}
-        cls = attr_map.get("class", "")
-        if tag == "a" and "result__a" in cls:
-            if self._current_title:
-                self._flush()
-            self._in_title = True
-            self._current_url = self._decode_ddg_url(attr_map.get("href", ""))
-            self._current_title = []
-        elif tag in ("a", "div", "span") and "result__snippet" in cls:
-            self._in_snippet = True
-            self._current_snippet = []
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "a" and self._in_title:
-            self._in_title = False
-        elif tag in ("a", "div", "span") and self._in_snippet:
-            self._in_snippet = False
-            self._flush()
-
-    def handle_data(self, data: str) -> None:
-        if self._in_title:
-            self._current_title.append(data)
-        elif self._in_snippet:
-            self._current_snippet.append(data)
-
-
-def _fetch_ddg_web(query: str, max_results: int = 4, timeout: float = 5.0) -> List[Dict[str, str]]:
-    url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (compatible; SupplyChainAIWorkbench/1.0)",
-            "Accept": "text/html",
-        },
-    )
+def _fetch_federal_register(query: str, max_results: int = 3, timeout: float = 6.0) -> List[Dict[str, str]]:
+    term = _simplify_search_term(query, max_words=4)
+    # Federal Register matches broader policy terms cleanly
+    low = term.lower()
+    if any(k in low for k in ("hoodie", "sweatshirt", "fleece", "shirt", "jacket", "legging", "coat")):
+        term = "apparel tariff"
+    url = f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}&conditions[term]={urllib.parse.quote(term)}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        html_text = resp.read().decode("utf-8", errors="replace")
-    parser = _DuckDuckGoHTMLParser(max_results=max_results)
-    parser.feed(html_text)
-    if parser._current_title:
-        parser._flush()
-    return parser.results[:max_results]
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    docs = data.get("results") or []
+    out: List[Dict[str, str]] = []
+    for d in docs[:max_results]:
+        title = str(d.get("title") or "").strip()
+        html_url = str(d.get("html_url") or "").strip()
+        if not title or not html_url:
+            continue
+        pub_date = str(d.get("publication_date") or "").strip()
+        abstract = str(d.get("abstract") or "").strip()
+        out.append(
+            {
+                "title": title[:180],
+                "url": html_url,
+                "snippet": abstract[:280] if abstract else f"Official U.S. Federal Register notice ({pub_date}).",
+                "date": pub_date,
+                "source": "Federal Register",
+            }
+        )
+    return out
+
+
+def _fetch_google_news_rss(query: str, max_results: int = 4, timeout: float = 6.0) -> List[Dict[str, str]]:
+    term = _simplify_search_term(query, max_words=6)
+    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(term)}&hl=en-US&gl=US&ceid=US:en"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+    root = ET.fromstring(xml_bytes)
+    out: List[Dict[str, str]] = []
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub_date = (item.findtext("pubDate") or "").strip()
+        src_el = item.find("source")
+        publisher = (src_el.text or "").strip() if src_el is not None else "Google News"
+        if not title or not link:
+            continue
+        out.append(
+            {
+                "title": title[:180],
+                "url": link,
+                "snippet": f"{publisher} ({pub_date})" if pub_date else publisher,
+                "date": pub_date,
+                "source": publisher or "Google News",
+            }
+        )
+        if len(out) >= max_results:
+            break
+    return out
 
 
 def search_public_trade_and_tariffs(
     query: str,
     max_results: int = 4,
-    timeout: float = 5.0,
+    timeout: float = 6.0,
 ) -> Dict[str, Any]:
-    """Run privacy-screened read-only lookup across USITC HTS API and public web search."""
+    """Run privacy-screened read-only lookup across USITC HTS, Federal Register & News RSS."""
     blocked_reason = check_web_query_privacy(query)
     if blocked_reason:
         return {
@@ -205,24 +249,52 @@ def search_public_trade_and_tariffs(
 
     retrieved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     hts_matches: List[Dict[str, str]] = []
-    web_results: List[Dict[str, str]] = []
+    fr_results: List[Dict[str, str]] = []
+    rss_results: List[Dict[str, str]] = []
     errors: List[str] = []
+    usitc_err = ""
 
     low = query.lower()
-    if any(k in low for k in HTS_KEYWORDS) or "hts" in low or "duty" in low:
+    is_hts_query = any(k in low for k in HTS_KEYWORDS)
+    if is_hts_query:
         kw = _extract_hts_keyword(query)
         try:
             hts_matches = _fetch_usitc_hts(kw, timeout=timeout, max_items=3)
         except Exception as exc:
-            errors.append(f"usitc: {type(exc).__name__}")
+            usitc_err = type(exc).__name__
+            errors.append(f"usitc: {usitc_err}")
 
+    fr_failed = False
     try:
-        web_results = _fetch_ddg_web(query, max_results=max_results, timeout=timeout)
+        fr_results = _fetch_federal_register(query, max_results=3, timeout=timeout)
     except Exception as exc:
-        errors.append(f"web: {type(exc).__name__}")
+        fr_failed = True
+        errors.append(f"federal_register: {type(exc).__name__}")
 
-    total = len(hts_matches) + len(web_results)
-    if total == 0 and errors:
+    rss_failed = False
+    try:
+        rss_results = _fetch_google_news_rss(query, max_results=max_results, timeout=timeout)
+    except Exception as exc:
+        rss_failed = True
+        errors.append(f"news_rss: {type(exc).__name__}")
+
+    # Combine & deduplicate public web/policy references
+    seen_urls: set[str] = set()
+    web_results: List[Dict[str, str]] = []
+    for item in fr_results + rss_results:
+        u = item.get("url", "")
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            web_results.append(item)
+        if len(web_results) >= max_results + 2:
+            break
+
+    # Fall back to built-in USITC baseline only if live USITC returned nothing/error
+    if is_hts_query and not hts_matches and (usitc_err or web_results):
+        note = "live USITC API returned temporary error" if usitc_err else "built-in schedule"
+        hts_matches = _builtin_usitc_fallback(query, error_note=note)
+
+    if not web_results and fr_failed and rss_failed and (not is_hts_query or bool(usitc_err)):
         return {
             "status": "offline",
             "query": query,
@@ -242,6 +314,6 @@ def search_public_trade_and_tariffs(
         "retrieved_utc": retrieved_utc,
         "usitc_hts_matches": hts_matches,
         "web_results": web_results,
-        "total_results": total,
+        "total_results": len(hts_matches) + len(web_results),
         "partial_errors": errors,
     }

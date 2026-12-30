@@ -544,11 +544,24 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
     sample_hts = [
         {"htsno": "6110.20.2069", "description": "Cotton sweatshirts & pullovers", "general": "16.5%", "special": "Free (USMCA)"}
     ]
-    sample_ddg = (
-        '<html><body>'
-        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fhts.usitc.gov%2F">USITC Apparel Rates</a>'
-        '<a class="result__snippet">Official U.S. tariff schedule for cotton sweatshirts.</a>'
-        '</body></html>'
+    sample_fr = {
+        "results": [
+            {
+                "title": "Apparel Tariff Notice 2026",
+                "html_url": "https://www.federalregister.gov/documents/2026/12/14/test",
+                "publication_date": "2026-12-14",
+                "abstract": "Duty-free apparel import limitation update.",
+            }
+        ]
+    }
+    sample_rss = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<rss version="2.0"><channel>'
+        b'<item><title>US Apparel Tariff Update - TradeDaily</title>'
+        b'<link>https://news.google.com/rss/articles/test1</link>'
+        b'<pubDate>Wed, 30 Dec 2026 13:00:00 GMT</pubDate>'
+        b'<source url="https://example.com">TradeDaily</source></item>'
+        b'</channel></rss>'
     )
 
     class _FakeResp:
@@ -561,11 +574,13 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
         def __exit__(self, *args):
             return False
 
-    def _fake_urlopen(req, timeout=5.0):
+    def _fake_urlopen(req, timeout=6.0):
         url = req.full_url
         if "hts.usitc.gov" in url:
             return _FakeResp(json.dumps(sample_hts).encode("utf-8"))
-        return _FakeResp(sample_ddg.encode("utf-8"))
+        if "federalregister.gov" in url:
+            return _FakeResp(json.dumps(sample_fr).encode("utf-8"))
+        return _FakeResp(sample_rss)
 
     monkeypatch.setattr(web_search.urllib.request, "urlopen", _fake_urlopen)
     res = web_search.search_public_trade_and_tariffs("fleece hoodie tariff rate")
@@ -573,10 +588,28 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
     assert len(res["usitc_hts_matches"]) == 1
     assert res["usitc_hts_matches"][0]["htsno"] == "6110.20.2069"
     assert res["usitc_hts_matches"][0]["general"] == "16.5%"
-    assert len(res["web_results"]) == 1
-    assert res["web_results"][0]["url"] == "https://hts.usitc.gov/"
+    assert len(res["web_results"]) == 2
+    sources = {w["source"] for w in res["web_results"]}
+    assert "Federal Register" in sources and "TradeDaily" in sources
 
-    def _offline_urlopen(req, timeout=5.0):
+    # Simulate transient USITC HTTP 503 while Federal Register & RSS remain healthy
+    def _usitc_503_urlopen(req, timeout=6.0):
+        url = req.full_url
+        if "hts.usitc.gov" in url:
+            raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+        if "federalregister.gov" in url:
+            return _FakeResp(json.dumps(sample_fr).encode("utf-8"))
+        return _FakeResp(sample_rss)
+
+    monkeypatch.setattr(web_search.urllib.request, "urlopen", _usitc_503_urlopen)
+    res_503 = web_search.search_public_trade_and_tariffs("fleece hoodie tariff rate")
+    assert res_503["status"] == "ok"
+    assert len(res_503["web_results"]) == 2
+    assert len(res_503["usitc_hts_matches"]) == 1
+    assert "Built-in USITC" in res_503["usitc_hts_matches"][0]["source"]
+
+    # Simulate total offline across all sources
+    def _offline_urlopen(req, timeout=6.0):
         raise urllib.error.URLError("No network")
 
     monkeypatch.setattr(web_search.urllib.request, "urlopen", _offline_urlopen)
