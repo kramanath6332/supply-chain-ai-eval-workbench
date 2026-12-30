@@ -530,6 +530,215 @@ def test_user_activity_log_abstracts_internal_mechanics(isolated_trace_file: Pat
         assert term not in card_text, f"Leaked '{term}' into system card: {card_text}"
 
 
+def test_web_search_privacy_block_and_parsing(monkeypatch):
+    import urllib.error
+    from src import web_search
+
+    blocked = web_search.search_public_trade_and_tariffs("export confidential Asian supplier margins")
+    assert blocked["status"] == "blocked"
+    assert blocked["total_results"] == 0
+
+    blocked_bom = web_search.search_public_trade_and_tariffs("internal bom po number 12345")
+    assert blocked_bom["status"] == "blocked"
+
+    sample_hts = [
+        {"htsno": "6110.20.2069", "description": "Cotton sweatshirts & pullovers", "general": "16.5%", "special": "Free (USMCA)"}
+    ]
+    sample_ddg = (
+        '<html><body>'
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fhts.usitc.gov%2F">USITC Apparel Rates</a>'
+        '<a class="result__snippet">Official U.S. tariff schedule for cotton sweatshirts.</a>'
+        '</body></html>'
+    )
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+        def read(self):
+            return self._body
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=5.0):
+        url = req.full_url
+        if "hts.usitc.gov" in url:
+            return _FakeResp(json.dumps(sample_hts).encode("utf-8"))
+        return _FakeResp(sample_ddg.encode("utf-8"))
+
+    monkeypatch.setattr(web_search.urllib.request, "urlopen", _fake_urlopen)
+    res = web_search.search_public_trade_and_tariffs("fleece hoodie tariff rate")
+    assert res["status"] == "ok"
+    assert len(res["usitc_hts_matches"]) == 1
+    assert res["usitc_hts_matches"][0]["htsno"] == "6110.20.2069"
+    assert res["usitc_hts_matches"][0]["general"] == "16.5%"
+    assert len(res["web_results"]) == 1
+    assert res["web_results"][0]["url"] == "https://hts.usitc.gov/"
+
+    def _offline_urlopen(req, timeout=5.0):
+        raise urllib.error.URLError("No network")
+
+    monkeypatch.setattr(web_search.urllib.request, "urlopen", _offline_urlopen)
+    off = web_search.search_public_trade_and_tariffs("fleece hoodie tariff rate")
+    assert off["status"] == "offline"
+    assert off["total_results"] == 0
+    assert "built-in" in off["message"].lower()
+
+
+def test_multi_region_completeness_and_cost_effective_check():
+    from src.adk_agent import _validate_multi_tool_narrative
+    from src.schemas import GarmentSpecInput
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    user = UserContext(user_id="t-comp", role=UserRole.DESIGNER, session_token_valid=True)
+    approved_runs = []
+    for reg in ("tier1_asia", "near_shore_latam", "domestic_us"):
+        r = orch.handle_costing_request(
+            user,
+            GarmentSpecInput(
+                style_id=f"COMP-{reg}",
+                garment_category="fleece_hoodie",
+                fabric_type="recycled_poly_fleece",
+                fabric_gsm=320.0,
+                seam_complexity_score=3.0,
+                trim_count=5,
+                size_grade_span="standard_xs_xl",
+                order_volume_units=10000,
+                construction_region=reg,
+                tariff_shock_pct=0.0,
+            ),
+        )
+        approved_runs.append(
+            {"tool": "estimate_garment_landed_cost", "args": {"construction_region": reg, "tariff_shock_pct": 0.0}, "payload": r.raw_tool_payload}
+        )
+
+    p_asia = approved_runs[0]["payload"]["point_estimate_usd"]
+    p_latam = approved_runs[1]["payload"]["point_estimate_usd"]
+    p_us = approved_runs[2]["payload"]["point_estimate_usd"]
+    best_pt = min(p_asia, p_latam, p_us)
+    loser_reg = "domestic_us" if p_us > best_pt else "tier1_asia"
+    loser_lbl = "Made in USA" if loser_reg == "domestic_us" else "Asia"
+    loser_pt = p_us if loser_reg == "domestic_us" else p_asia
+
+    # 1. Omitted region caught when require_all_regions=True
+    dropped_text = f"Latin America is ${p_latam:.2f} and Made in USA is ${p_us:.2f}."
+    ok_drop, fail_drop = _validate_multi_tool_narrative(orch, dropped_text, approved_runs, require_all_regions=True)
+    assert not ok_drop and any("Completeness mismatch" in f for f in fail_drop)
+
+    # 2. "most cost-effective" misattributed to loser caught
+    bad_eff = f"Asia is ${p_asia:.2f}, Latin America is ${p_latam:.2f}. {loser_lbl} at ${loser_pt:.2f} is the most cost-effective option."
+    ok_eff, fail_eff = _validate_multi_tool_narrative(orch, bad_eff, approved_runs, require_all_regions=True)
+    assert not ok_eff and any("Ranking mismatch" in f for f in fail_eff)
+
+    # 3. Follow-up passes with require_all_regions=False
+    best_lbl = min(
+        [("Asia", p_asia), ("Latin America", p_latam), ("Made in USA", p_us)],
+        key=lambda x: x[1],
+    )[0]
+    followup = f"Choose {best_lbl} at ${best_pt:.2f} per unit."
+    ok_fu, fail_fu = _validate_multi_tool_narrative(orch, followup, approved_runs, require_all_regions=False)
+    assert ok_fu, f"Expected follow-up to pass, got: {fail_fu}"
+
+
+def test_litellm_gemini_model_routing():
+    from src.adk_agent import _make_litellm_model
+
+    gem = _make_litellm_model(model="gemini-2.5-flash", api_key="test-key-not-real")
+    assert gem.model == "gemini/gemini-2.5-flash"
+
+    gem_pref = _make_litellm_model(model="gemini/gemini-2.5-pro", api_key="test-key-not-real")
+    assert gem_pref.model == "gemini/gemini-2.5-pro"
+
+    oll = _make_litellm_model(model="qwen2.5:3b", api_key=None)
+    assert oll.model == "ollama_chat/qwen2.5:3b"
+
+
+def test_shared_session_memory_across_runner_instances(isolated_trace_file: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from src.adk_agent import IndependentNumericalCriticAgent
+    from src.schemas import GarmentSpecInput
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    shared_mem: dict = {}
+    user = UserContext(user_id="t-shared", role=UserRole.DESIGNER, session_token_valid=True)
+    r_latam = orch.handle_costing_request(
+        user,
+        GarmentSpecInput(
+            style_id="SH-1",
+            garment_category="fleece_hoodie",
+            fabric_type="recycled_poly_fleece",
+            fabric_gsm=320.0,
+            seam_complexity_score=3.0,
+            trim_count=5,
+            size_grade_span="standard_xs_xl",
+            order_volume_units=10000,
+            construction_region="near_shore_latam",
+            tariff_shock_pct=0.0,
+        ),
+    )
+    r_us = orch.handle_costing_request(
+        user,
+        GarmentSpecInput(
+            style_id="SH-2",
+            garment_category="fleece_hoodie",
+            fabric_type="recycled_poly_fleece",
+            fabric_gsm=320.0,
+            seam_complexity_score=3.0,
+            trim_count=5,
+            size_grade_span="standard_xs_xl",
+            order_volume_units=10000,
+            construction_region="domestic_us",
+            tariff_shock_pct=0.0,
+        ),
+    )
+    pt_latam = r_latam.raw_tool_payload["point_estimate_usd"]
+    shared_mem["sess-shared"] = {
+        "verified_runs": [
+            {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "near_shore_latam"}, "payload": r_latam.raw_tool_payload},
+            {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "domestic_us"}, "payload": r_us.raw_tool_payload},
+        ],
+        "active_costing_args": {"construction_region": "near_shore_latam", "order_volume_units": 10000},
+        "last_summary": f"Latin America is ${pt_latam:.2f}",
+    }
+
+    # New runner instance (mirrors server.py per-request pattern) receives shared_mem
+    runner2 = ADKSupplyChainAgentRunner(orch, session_memory=shared_mem)
+    assert len(runner2._session_memory["sess-shared"]["verified_runs"]) == 2
+
+    bus = {
+        "halted": False,
+        "user": user,
+        "user_prompt": "so which one should I choose?",
+        "all_tool_runs": [],
+        "prior_verified_runs": list(runner2._session_memory["sess-shared"]["verified_runs"]),
+        "system_card_payload": None,
+        "web_search_payload": None,
+        "last_tool_name": None,
+        "draft_answer": f"Choose Latin America at ${pt_latam:.2f} per unit.",
+        "stages": [],
+        "activity_log": [],
+        "t0": 0.0,
+    }
+    critic = IndependentNumericalCriticAgent(orch=orch, bus=bus, max_iterations=3)
+
+    async def _run():
+        async for _ in critic._run_async_impl(SimpleNamespace(invocation_id="inv-sh-1")):
+            pass
+
+    asyncio.run(_run())
+    assert bus["last_status"] == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+    assert not bus.get("hallucination_caught")
+    assert bus["critic_iterations"] == 1
+
+
 
 
 
