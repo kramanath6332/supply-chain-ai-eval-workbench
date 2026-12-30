@@ -98,3 +98,60 @@ def test_api_optimize_allocation_and_sample_batch():
 
     r_bad = client.post("/api/optimize-allocation", json={"network_name": "unknown_net", "supply_factor": 0.75})
     assert r_bad.status_code == 400
+
+
+def test_pdf_export_unit_and_multipage():
+    from src.pdf_export import build_conversation_pdf
+
+    long_para = " ".join(["Latin America is the lowest-cost option at $21.45 per unit under baseline USITC HTS duties."] * 16)
+    turns = [
+        {
+            "role": "Designer",
+            "status_label": "Verified",
+            "timestamp": "2026-12-30 14:00",
+            "prompt": "Compare sourcing 10,000 fleece hoodies across Asia, Latin America, and Made in USA.",
+            "answer": long_para,
+            "table_headers": ["Region", "Landed/Unit", "80% Range", "Eff. Duty", "HTS"],
+            "table_rows": [
+                ["Latin America", "$21.45", "$18.90-$24.10", "10.5%", "6110.20"],
+                ["Asia (Tier 1)", "$23.63", "$20.80-$26.50", "16.5%", "6110.20"],
+                ["Made in USA", "$26.82", "$23.90-$29.80", "0.0%", "6110.20"],
+            ],
+            "sources": [{"label": "USITC HTS 6110.20", "url": "https://hts.usitc.gov/"}],
+        }
+        for _ in range(4)
+    ]
+    pdf_bytes = build_conversation_pdf("Supply-Chain AI Workbench — Report", "sess-pdf-test", turns)
+    assert pdf_bytes.startswith(b"%PDF-1.4\n")
+    assert b"xref\n" in pdf_bytes
+    assert pdf_bytes.rstrip().endswith(b"%%EOF")
+    assert b"Page 2 of " in pdf_bytes
+
+
+def test_api_export_pdf_endpoint():
+    r_empty = client.post("/api/export/pdf", json={"session_id": "s1", "turns": []})
+    assert r_empty.status_code == 400
+
+    r_ok = client.post(
+        "/api/export/pdf",
+        json={
+            "session_id": "sess-api-1",
+            "title": "Supply-Chain AI Workbench — Decision Report",
+            "turns": [
+                {
+                    "role": "Designer",
+                    "status_label": "Verified",
+                    "prompt": "Which region is cheapest?",
+                    "answer": "Latin America is cheapest at $21.45 per unit.",
+                    "table_headers": ["Region", "Landed/Unit"],
+                    "table_rows": [["Latin America", "$21.45"]],
+                    "sources": [{"label": "USITC", "url": "https://hts.usitc.gov/"}],
+                }
+            ],
+        },
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.headers["content-type"].startswith("application/pdf")
+    assert "supply-chain-session-report.pdf" in r_ok.headers.get("content-disposition", "")
+    assert r_ok.content.startswith(b"%PDF-1.4\n")
+    assert r_ok.content.rstrip().endswith(b"%%EOF")

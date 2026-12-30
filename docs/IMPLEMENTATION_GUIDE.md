@@ -18,13 +18,18 @@ ollama serve
 ollama pull qwen2.5:3b          # 8 GB RAM laptops
 # ollama pull gemma4:e2b        # 16 GB+ RAM workstations
 
-# 3. Verify all ML, NIST AI 600-1 & OpenTelemetry checks
+# 3. Verify all ML, NIST AI 600-1, OpenTelemetry, Search, PDF & API checks
 pytest -q
 
-# 4. Launch the modern FastAPI + SSE Web UI (live Thinking Process)
+# 4. Launch the modern FastAPI + SSE Web UI (3-mode User Workbench + Admin Console)
 uvicorn server:app --host 127.0.0.1 --port 8000
 # (Optional legacy UI: streamlit run app.py)
 ```
+
+### User Workbench Modes (`http://localhost:8000`)
+- **AI Advisor:** Plain-English sourcing, tariff, and cost-reduction advisor with automatic USITC HTS baseline duties, optional **Live web & USITC search**, and one-click **Copy Markdown** / **Download PDF** stakeholder report export.
+- **Batch BOM Costing:** Score the built-in 4-style sample BOM in one click or upload your own PLM CSV (up to 50 rows, processed strictly in-memory) for `[P10, P90]` cost intervals and Made-in-USA comparisons.
+- **Port Disruption LP:** Simulate 0%–50% warehouse shortages across two U.S. retail networks using the constrained HiGHS Linear Program calibrated to U.S. Census seasonality.
 
 ---
 
@@ -48,15 +53,20 @@ Replace the sample rows with exports from your own PLM, ERP, or POS systems — 
 
 ## 3. Swapping LLM Providers (No Vendor Lock-In)
 
-The 6-agent Google ADK workflow communicates via LiteLLM, so switching models requires only environment variables (or sidebar inputs):
+The multi-step Google ADK workflow communicates via LiteLLM, so switching models requires only environment variables or the **Settings → Provider** selector in the Web UI:
 
 - **Local Ollama (default, zero data egress):**
   ```bash
   export OLLAMA_BASE_URL=http://127.0.0.1:11434
   export AGENT_LLM_MODEL=qwen2.5:3b
   ```
+- **Gemini API (via Settings → Provider: `Gemini API`):**
+  Enter your Gemini API key and choose `gemini-2.5-flash` (or `gemini-2.5-pro`). All calls remain governed by the same Zero-Trust RBAC, USITC lookup, and Critic verification layers.
 - **Any OpenAI-Compatible Endpoint (Groq, vLLM, Azure OpenAI, OpenRouter):**
-  Enter the Base URL, Model Name, and API Key in the sidebar (or configure `LiteLlm` in `src/adk_agent.py`).
+  Select `OpenAI-Compatible` in Settings, enter the Base URL, Model Name, and API Key (or configure `LiteLlm` in `src/adk_agent.py`).
+
+### Live Public Web & USITC HTS Search
+When **Live web & USITC search** is enabled in Settings, the read-only `search_live_trade_and_tariffs` tool queries the official USITC HTS REST API (`hts.usitc.gov/reststop/search`) and public web search for current tariff schedules and trade advisories. Queries containing confidential/internal terms are blocked before any network call, and air-gapped environments degrade cleanly to the built-in HTS Chapters 61 & 62 baseline tables.
 
 Because all numerical math runs inside deterministic Python/ML/LP tools (`src/costing_engine.py`, `src/allocation_engine.py`) and is audited by `IndependentNumericalCriticAgent`, swapping LLMs never compromises arithmetic fidelity.
 
@@ -71,7 +81,7 @@ Because all numerical math runs inside deterministic Python/ML/LP tools (`src/co
    ```
 3. **CI/CD Regression Gates:** Run both suites before promoting prompt, model, or policy changes:
    ```bash
-   pytest -q                        # 38/38 unit, NIST AI 600-1 & OTel tests
+   pytest -q                        # 57/57 unit, NIST AI 600-1, OTel, Search, PDF & API tests
    python scripts/run_agent_evals.py # 20-case live A/B eval (unguarded vs governed)
    ```
 

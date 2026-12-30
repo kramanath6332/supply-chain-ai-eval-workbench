@@ -164,6 +164,7 @@ html, body {
   padding: 2px 6px;
 }
 .btn-link:hover { color: var(--ink); }
+.btn-link:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .icon-btn {
   border: 0;
@@ -715,4 +716,11 @@ pre.json-view {
   .topbar { grid-template-columns: auto 1fr auto; padding: 0 12px; }
   .brand-title { display: none; }
   .starter-grid, .kpi-3, .kpi-4, .ab-grid, .template-grid { grid-template-columns: 1fr; }
+}
+
+@media print {
+  .topbar, .user-mode-bar, .composer, .settings-panel, .thinking-box, .details-box { display: none !important; }
+  body, .page { background: #fff !important; }
+  .agent-shell { max-width: 100%; padding: 0; }
+  .msg-assistant-card { border-color: #cbd5e1; break-inside: avoid; }
 }
