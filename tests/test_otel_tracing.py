@@ -197,3 +197,234 @@ def test_critic_conversational_pass_not_mislabeled_missing_inputs(isolated_trace
     assert bus["last_status"] == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
     assert bus["final_answer"] == bus["draft_answer"]
 
+
+def test_plain_english_normalization():
+    from src.adk_agent import _normalize_category, _normalize_fabric, _normalize_region
+
+    assert _normalize_region("Latin America") == "near_shore_latam"
+    assert _normalize_region("Made in USA") == "domestic_us"
+    assert _normalize_region("Asia") == "tier1_asia"
+    assert _normalize_region("Bangladesh") == "tier2_asia"
+    assert _normalize_category("fleece hoodie") == "fleece_hoodie"
+    assert _normalize_category("woven cotton shirt") == "woven_shirt"
+    assert _normalize_fabric("heavyweight fleece") == "recycled_poly_fleece"
+
+
+def test_session_memory_critic_pass_and_drift_check(isolated_trace_file: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from src.adk_agent import IndependentNumericalCriticAgent
+    from src.schemas import GarmentSpecInput
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    user = UserContext(user_id="t-mem", role=UserRole.DESIGNER, session_token_valid=True)
+    r_latam = orch.handle_costing_request(
+        user,
+        GarmentSpecInput(
+            style_id="S1", garment_category="fleece_hoodie", fabric_type="recycled_poly_fleece",
+            fabric_gsm=320.0, seam_complexity_score=3.0, trim_count=5, size_grade_span="standard_xs_xl",
+            order_volume_units=10000, construction_region="near_shore_latam", tariff_shock_pct=10.0,
+        ),
+    )
+    pt = r_latam.raw_tool_payload["point_estimate_usd"]
+    bus = {
+        "halted": False,
+        "all_tool_runs": [],
+        "prior_verified_runs": [
+            {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "near_shore_latam"}, "payload": r_latam.raw_tool_payload}
+        ],
+        "system_card_payload": None,
+        "last_tool_name": None,
+        "draft_answer": f"You are approving the Latin America sourcing option at ${pt:.2f} per unit.",
+        "stages": [],
+        "activity_log": [],
+        "t0": 0.0,
+    }
+    critic = IndependentNumericalCriticAgent(orch=orch, bus=bus, max_iterations=3)
+
+    async def _run():
+        async for _ in critic._run_async_impl(SimpleNamespace(invocation_id="inv-mem-1")):
+            pass
+
+    asyncio.run(_run())
+    assert bus["last_status"] == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+    assert not bus.get("hallucination_caught")
+    assert bus["critic_iterations"] == 1
+
+
+def test_cost_reduction_levers_validator_whitelist():
+    from src.adk_agent import _validate_multi_tool_narrative
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    lever_payload = {
+        "baseline_landed_usd": 21.92,
+        "baseline_labor_usd": 4.80,
+        "levers": [
+            {
+                "lever_name": "Simplify stitch & seam construction",
+                "new_labor_usd": 3.40,
+                "new_landed_usd": 20.12,
+                "labor_savings_usd": 1.40,
+                "landed_savings_usd": 1.80,
+                "total_order_savings_usd": 18000.0,
+            }
+        ],
+    }
+    approved_runs = [{"tool": "analyze_cost_reduction_options", "args": {"focus": "labor"}, "payload": lever_payload}]
+    ok, failures = _validate_multi_tool_narrative(
+        orch,
+        "Simplifying stitch construction lowers labor from $4.80 to $3.40 and landed cost to $20.12, saving $1.80 per unit ($18,000.00 total).",
+        approved_runs,
+    )
+    assert ok, f"Expected valid levers summary to pass, got: {failures}"
+    ok_bad, _ = _validate_multi_tool_narrative(orch, "Saves $999.99 per unit.", approved_runs)
+    assert not ok_bad
+
+
+def test_multi_tool_ranking_mismatch_caught():
+    from src.adk_agent import _build_compact_critic_json, _validate_multi_tool_narrative
+    from src.schemas import GarmentSpecInput
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    user = UserContext(user_id="t-rank", role=UserRole.DESIGNER, session_token_valid=True)
+    specs = [
+        ("tier1_asia", 25.0),
+        ("near_shore_latam", 10.0),
+        ("domestic_us", 0.0),
+    ]
+    approved_runs = []
+    for reg, shock in specs:
+        r = orch.handle_costing_request(
+            user,
+            GarmentSpecInput(
+                style_id=f"RANK-{reg}",
+                garment_category="fleece_hoodie",
+                fabric_type="recycled_poly_fleece",
+                fabric_gsm=320.0,
+                seam_complexity_score=3.0,
+                trim_count=5,
+                size_grade_span="standard_xs_xl",
+                order_volume_units=10000,
+                construction_region=reg,
+                tariff_shock_pct=shock,
+            ),
+        )
+        approved_runs.append(
+            {"tool": "estimate_garment_landed_cost", "args": {"construction_region": reg, "tariff_shock_pct": shock}, "payload": r.raw_tool_payload}
+        )
+
+    p_asia = approved_runs[0]["payload"]["point_estimate_usd"]
+    p_latam = approved_runs[1]["payload"]["point_estimate_usd"]
+    p_us = approved_runs[2]["payload"]["point_estimate_usd"]
+    assert p_latam < p_us and p_latam < p_asia
+
+    compact = _build_compact_critic_json(approved_runs)
+    by_reg = {c["region"]: c for c in compact}
+    assert by_reg["near_shore_latam"]["is_lowest_cost"] is True
+    assert by_reg["domestic_us"]["is_lowest_cost"] is False
+    assert by_reg["tier1_asia"]["is_lowest_cost"] is False
+    assert by_reg["near_shore_latam"]["region_display"] == "Latin America"
+
+    wrong_rank = (
+        f"Asia is ${p_asia:.2f}, Latin America is ${p_latam:.2f}, and Made in USA is ${p_us:.2f}. "
+        f"The lowest cost is in Made in USA."
+    )
+    ok_bad, failures_bad = _validate_multi_tool_narrative(orch, wrong_rank, approved_runs)
+    assert not ok_bad
+    assert any("Ranking mismatch" in f for f in failures_bad)
+
+    bullet_wrong = (
+        f"- **Asia (+25% tariff)**: ${p_asia:.2f}. This is the highest cost.\n"
+        f"- **Latin America (+10% tariff)**: ${p_latam:.2f}. This is the second lowest cost.\n"
+        f"- **Made in USA**: ${p_us:.2f}. This is the lowest cost.\n\n"
+        f"The lowest-cost option is to source the fleece hoodies in **Made in USA**, followed by **Latin America** and then **Asia**."
+    )
+    ok_bw, failures_bw = _validate_multi_tool_narrative(orch, bullet_wrong, approved_runs)
+    assert not ok_bw and any("Ranking mismatch" in f for f in failures_bw)
+
+    followed_by_wrong = (
+        f"The lowest-cost option is to source the fleece hoodies in **Made in USA** at ${p_us:.2f}, "
+        f"followed by **Latin America** at ${p_latam:.2f} and then **Asia** at ${p_asia:.2f}."
+    )
+    ok_fw, failures_fw = _validate_multi_tool_narrative(orch, followed_by_wrong, approved_runs)
+    assert not ok_fw and any("Ranking mismatch" in f for f in failures_fw)
+
+    right_rank = (
+        f"Asia is ${p_asia:.2f}, Latin America is ${p_latam:.2f}, and Made in USA is ${p_us:.2f}. "
+        f"The lowest cost is in Latin America."
+    )
+    ok_good, failures_good = _validate_multi_tool_narrative(orch, right_rank, approved_runs)
+    assert ok_good, f"Expected correct ranking prose to pass, got: {failures_good}"
+
+    right_compared = (
+        f"Compared with Asia at ${p_asia:.2f}, Latin America is the lowest-cost option at ${p_latam:.2f}, "
+        f"compared with Made in USA at ${p_us:.2f}."
+    )
+    ok_rc, failures_rc = _validate_multi_tool_narrative(orch, right_compared, approved_runs)
+    assert ok_rc, f"Expected correct comparative prose to pass, got: {failures_rc}"
+
+
+def test_cost_reduction_helper_quantifies_savings(isolated_trace_file: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from src.adk_agent import IndependentNumericalCriticAgent, _run_cost_reduction_levers
+
+    orch = SupplyChainOrchestrator(
+        costing_engine=GarmentCostingEngine(seed=42),
+        allocation_engine=RetailAllocationEngine(seed=101),
+    )
+    user = UserContext(user_id="t-levers", role=UserRole.DESIGNER, session_token_valid=True)
+    base_args = {
+        "garment_category": "fleece_hoodie",
+        "fabric_type": "recycled_poly_fleece",
+        "fabric_gsm": 320.0,
+        "seam_complexity_score": 3.0,
+        "trim_count": 5,
+        "size_grade_span": "standard_xs_xl",
+        "order_volume_units": 10000,
+        "construction_region": "near_shore_latam",
+        "tariff_shock_pct": 10.0,
+    }
+    payload = _run_cost_reduction_levers(orch, user, base_args, focus="labor")
+    assert len(payload["levers"]) == 4
+    assert payload["levers"][0]["labor_savings_usd"] >= payload["levers"][-1]["labor_savings_usd"]
+
+    bus = {
+        "halted": False,
+        "user": user,
+        "user_prompt": "How can we reduce the labor cost here?",
+        "active_costing_args": base_args,
+        "all_tool_runs": [],
+        "tool_calls_log": [],
+        "system_card_payload": None,
+        "last_tool_name": None,
+        "draft_answer": "Please approve the analysis to proceed.",
+        "stages": [],
+        "activity_log": [],
+        "t0": 0.0,
+    }
+    critic = IndependentNumericalCriticAgent(orch=orch, bus=bus, max_iterations=3)
+
+    async def _run():
+        async for _ in critic._run_async_impl(SimpleNamespace(invocation_id="inv-lev-1")):
+            pass
+
+    asyncio.run(_run())
+    assert bus["last_status"] == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+    assert bus["last_tool_name"] == "analyze_cost_reduction_options"
+    assert len(bus["all_tool_runs"]) == 1
+    assert "$" in bus["final_answer"]
+    assert "approve the analysis" not in bus["final_answer"].lower()
+
+
+
+

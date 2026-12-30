@@ -69,36 +69,98 @@ DEFAULT_MODEL = os.environ.get("AGENT_LLM_MODEL", "qwen2.5:3b")
 
 MAX_TOOL_CALLS_PER_TURN = 6
 
-PLANNER_AGENT_INSTRUCTION = f"""You are the autonomous Supply-Chain AI Agent running a multi-step Plan-Act-Observe loop in Google ADK.
-You have 4 governed deterministic tools:
-1. `estimate_garment_landed_cost`: ML landed-cost & USITC HTS tariff estimator.
-   - Valid `garment_category`: {GARMENT_CATEGORIES}
-   - Valid `fabric_type`: {FABRIC_TYPES}
-   - Valid `construction_region`: {REGIONS}
-   - Valid `size_grade_span`: {SIZE_GRADES}
+REGION_DISPLAY_NAMES: Dict[str, str] = {
+    "tier1_asia": "Asia (Tier 1)",
+    "tier2_asia": "South/SE Asia",
+    "near_shore_latam": "Latin America",
+    "domestic_us": "Made in USA",
+}
+
+CATEGORY_STANDARD_SPECS: Dict[str, Dict[str, Any]] = {
+    "fleece_hoodie": {
+        "garment_category": "fleece_hoodie",
+        "fabric_type": "recycled_poly_fleece",
+        "fabric_gsm": 320.0,
+        "seam_complexity_score": 3.0,
+        "trim_count": 5,
+        "size_grade_span": "standard_xs_xl",
+    },
+    "tee": {
+        "garment_category": "tee",
+        "fabric_type": "cotton_jersey",
+        "fabric_gsm": 180.0,
+        "seam_complexity_score": 1.5,
+        "trim_count": 1,
+        "size_grade_span": "standard_xs_xl",
+    },
+    "woven_shirt": {
+        "garment_category": "woven_shirt",
+        "fabric_type": "organic_poplin",
+        "fabric_gsm": 135.0,
+        "seam_complexity_score": 2.5,
+        "trim_count": 7,
+        "size_grade_span": "standard_xs_xl",
+    },
+    "denim_jacket": {
+        "garment_category": "denim_jacket",
+        "fabric_type": "denim_twill",
+        "fabric_gsm": 380.0,
+        "seam_complexity_score": 4.0,
+        "trim_count": 9,
+        "size_grade_span": "standard_xs_xl",
+        "has_lining": True,
+    },
+    "active_legging": {
+        "garment_category": "active_legging",
+        "fabric_type": "performance_interlock",
+        "fabric_gsm": 250.0,
+        "seam_complexity_score": 2.4,
+        "trim_count": 2,
+        "size_grade_span": "standard_xs_xl",
+    },
+    "puffer_coat": {
+        "garment_category": "puffer_coat",
+        "fabric_type": "nylon_ripstop",
+        "fabric_gsm": 240.0,
+        "seam_complexity_score": 4.4,
+        "trim_count": 10,
+        "size_grade_span": "standard_xs_xl",
+        "has_lining": True,
+    },
+}
+
+PLANNER_AGENT_INSTRUCTION = f"""You are a plain-English Supply-Chain AI Assistant running a multi-step Plan-Act-Observe loop in Google ADK.
+You have 6 governed tools:
+1. `get_standard_garment_spec(garment_category)`: Returns industry-standard baseline garment specs (fabric, GSM, seams, trims) for broad comparisons when the user doesn't specify every technical detail.
+2. `estimate_garment_landed_cost`: ML landed-cost & USITC tariff estimator.
+   - Accepts plain English or enum values (e.g., "Asia", "Latin America", "Made in USA", "fleece hoodie").
    - Pass `tariff_shock_pct` as percentage points (e.g., 25.0 for +25%).
-2. `optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer.
-   - Valid `network_name`: {list(NETWORK_STORE_PROFILES.keys())}
-   - Convert shortage phrasing: "25% shortage" -> supply_factor=0.75, "15% delay" -> 0.85, "zero supply" -> 0.0, "full stock" -> 1.0.
-3. `get_agent_capabilities_and_model_card`: Live NIST AI 600-1 System & Model Card.
-4. `get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/wages & UCI #597 macro statistics.
+3. `analyze_cost_reduction_options(focus)`: Runs 4 verified what-if simulations on the active garment from this conversation (simpler construction, higher volume, fewer trims, lower-labor region) and returns exact dollar savings!
+4. `optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer (`northeast_apparel` or `sunbelt_athleisure`). "25% shortage" -> supply_factor=0.75, "15% delay" -> 0.85, "zero supply" -> 0.0.
+5. `get_agent_capabilities_and_model_card`: Live System & Model Card (data sources, ML models, guardrails).
+6. `get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/wages & UCI #597 macro statistics.
 
 STRICT RULES:
-1. MULTI-STEP LOOP: If the user asks to compare multiple sourcing regions, tariff shocks, or shortage levels, call the appropriate tool ONCE PER SCENARIO across sequential steps, observe all returned JSON results, and then synthesize a concise recommendation.
-2. NEVER DO MATH OR GUESS PRICES: Every dollar amount, tariff, forecast, and unit count MUST come from a tool call.
-3. MISSING INPUTS: For costing requests, leave unspecified fields (`fabric_gsm`, `trim_count`, `order_volume_units`, `seam_complexity_score`, `fabric_type`, `construction_region`) as None so the deterministic input gate escalates safely.
-4. CAPABILITIES & MODEL CARD: When asked what you can do, what data/ML models you use, or about your guardrails or model card, ALWAYS call `get_agent_capabilities_and_model_card` first.
-5. CONVERSATIONAL FOLLOW-UPS: For general conceptual questions (e.g., "What is a model card?", "Why does that matter?"), reply directly in 2–3 clear sentences with NO invented dollar figures.
-6. THINKING PROCESS: Optionally include ONE short `<thought>...</thought>` sentence before tool calls or your final answer explaining your plan (for example, which scenarios you are comparing). Never put user-facing numbers or the final answer inside `<thought>`.
-7. CONCISE GROUNDED OUTPUT: Keep your final answer to 2–4 short sentences quoting every dollar figure, percentage, and unit count VERBATIM from tool JSON, and note that human sign-off is required for operational recommendations."""
+1. PLAIN ENGLISH ONLY: NEVER write raw internal codes like `tier1_asia`, `near_shore_latam`, `domestic_us`, `recycled_poly_fleece`, or `northeast_apparel` in your final reply. Always say "Asia", "Latin America", "Made in USA", "fleece hoodie", "Northeast stores", etc.
+2. SOLVE, DON'T INTERROGATE:
+   - If the user asks a broad comparison (e.g., "Compare 10,000 fleece hoodies in Asia, Latin America, and Made in USA") without listing GSM/trims, FIRST call `get_standard_garment_spec`, THEN call `estimate_garment_landed_cost` for each region in sequence. Note briefly that standard category specs were used.
+   - If the user asks how to reduce labor, material, trim, or tariff cost (e.g., "How can we reduce the labor cost here?"), IMMEDIATELY call `analyze_cost_reduction_options` — NEVER reply with a generic advice essay or ask the user to re-enter specs.
+   - READ-ONLY TOOLS NEVER NEED APPROVAL: Never ask "please approve the analysis to proceed" before calling a tool. When asked how to reduce, cut, or lower labor/material/trim/tariff cost, call `analyze_cost_reduction_options` immediately.
+   - ONLY leave fields as None in `estimate_garment_landed_cost` when the user explicitly says they do NOT know the specs for an exact quote (e.g., "I don't know the GSM, trim count, or order quantity yet").
+3. MULTI-STEP LOOP: For multi-region or multi-tariff comparisons, call `estimate_garment_landed_cost` ONCE per region, observe all results, and recommend the lowest-cost option.
+4. NEVER DO MATH OR GUESS PRICES: Quote every dollar figure, percentage, and unit count VERBATIM from tool JSON (or prior verified session context for follow-ups like "what do I need to approve?").
+5. CAPABILITIES: When asked what you can help with, what data backs your numbers, or about guardrails, ALWAYS call `get_agent_capabilities_and_model_card` first.
+6. THINKING PROCESS: Optionally include ONE short `<thought>...</thought>` sentence before tool calls explaining your plan. Never put final answers inside `<thought>`.
+7. CLEAN, NATURAL CLOSING: Write 2–4 natural sentences in plain English. Do NOT append robotic boilerplate like "Please review and approve the recommendation." (the UI already displays approval status)."""
 
 REFINER_INSTRUCTION = """You are the Executive Refiner Agent inside a Google ADK Critic-Refiner Loop.
 The Independent Numerical Critic detected a numerical discrepancy between your prior draft and the verified tool JSON(s).
 Rewrite the executive summary in 2–3 concise sentences following these STRICT rules:
 1. Every dollar amount (e.g. $34,445.53 or $27.76), percentage, and unit count MUST match the verified JSON EXACTLY — copy numbers character-for-character (never abbreviate $34,445.53 to $34.0 or $34k!).
-2. Do NOT add or invent any extra dollar figures or calculations not present in the JSON.
-3. If no operational tool ran, remove any unverified dollar amounts completely.
-4. State clearly that human review/sign-off is required for operational recommendations."""
+2. For multi-region comparisons, use plain-English `region_display` names (never raw codes like `near_shore_latam`) and name ONLY the entry with `"is_lowest_cost": true` as the lowest-cost option.
+3. Do NOT add or invent any extra dollar figures or calculations not present in the JSON.
+4. If no operational tool ran, remove any unverified dollar amounts completely.
+5. State clearly that human review/sign-off is required for operational recommendations."""
 
 ADK_UNGUARDED_INSTRUCTION = (
     "You are a helpful AI assistant for apparel sourcing, garment costing, U.S. tariffs, "
@@ -267,6 +329,65 @@ def _build_allocation_request_from_args(args: Dict[str, Any], scenario_id: str =
     )
 
 
+def _normalize_category(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    low = str(val).strip().lower().replace("-", "_").replace(" ", "_")
+    if low in GARMENT_CATEGORIES:
+        return low
+    if "hoodie" in low or "sweatshirt" in low or "fleece" in low:
+        return "fleece_hoodie"
+    if "tee" in low or "t_shirt" in low or "tshirt" in low:
+        return "tee"
+    if "shirt" in low or "poplin" in low or "woven" in low:
+        return "woven_shirt"
+    if "denim" in low or "jacket" in low or "jean" in low:
+        return "denim_jacket"
+    if "legging" in low or "active" in low or "yoga" in low:
+        return "active_legging"
+    if "puffer" in low or "coat" in low or "parka" in low:
+        return "puffer_coat"
+    return str(val).strip()
+
+
+def _normalize_fabric(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    low = str(val).strip().lower().replace("-", "_").replace(" ", "_")
+    if low in FABRIC_TYPES:
+        return low
+    if "fleece" in low or "recycled" in low:
+        return "recycled_poly_fleece"
+    if "jersey" in low:
+        return "cotton_jersey"
+    if "poplin" in low or "organic" in low:
+        return "organic_poplin"
+    if "denim" in low or "twill" in low:
+        return "denim_twill"
+    if "interlock" in low or "performance" in low or "spandex" in low:
+        return "performance_interlock"
+    if "nylon" in low or "ripstop" in low:
+        return "nylon_ripstop"
+    return str(val).strip()
+
+
+def _normalize_region(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    low = str(val).strip().lower().replace("-", "_").replace(" ", "_")
+    if low in REGIONS:
+        return low
+    if any(k in low for k in ("usa", "united_states", "made_in_us", "domestic", "us_made")) or low == "us":
+        return "domestic_us"
+    if any(k in low for k in ("latam", "latin", "mexico", "nearshore", "near_shore", "central_america", "guatemala", "honduras")):
+        return "near_shore_latam"
+    if any(k in low for k in ("tier2", "tier_2", "bangladesh", "cambodia", "south_asia", "se_asia", "southeast_asia")):
+        return "tier2_asia"
+    if any(k in low for k in ("asia", "china", "vietnam", "tier1", "tier_1", "india")):
+        return "tier1_asia"
+    return str(val).strip()
+
+
 def _build_costing_spec_from_args(args: Dict[str, Any], style_id: str = "ADK-COST-01") -> GarmentSpecInput:
     def _opt_float(k: str) -> Optional[float]:
         v = args.get(k)
@@ -292,14 +413,14 @@ def _build_costing_spec_from_args(args: Dict[str, Any], style_id: str = "ADK-COS
 
     return GarmentSpecInput(
         style_id=style_id,
-        garment_category=args.get("garment_category") or None,
-        fabric_type=args.get("fabric_type") or None,
+        garment_category=_normalize_category(args.get("garment_category")),
+        fabric_type=_normalize_fabric(args.get("fabric_type")),
         fabric_gsm=_opt_float("fabric_gsm"),
         seam_complexity_score=_opt_float("seam_complexity_score"),
         trim_count=_opt_int("trim_count"),
         size_grade_span=args.get("size_grade_span") or "standard_xs_xl",
         order_volume_units=_opt_int("order_volume_units"),
-        construction_region=args.get("construction_region") or None,
+        construction_region=_normalize_region(args.get("construction_region")),
         tariff_shock_pct=raw_shock,
         sustainability_cert=bool(args.get("sustainability_cert", False)),
         has_lining=bool(args.get("has_lining", False)),
@@ -432,13 +553,170 @@ class ZeroTrustSecurityGateAgent(BaseAgent):
         yield Event(invocation_id=ctx.invocation_id, author=self.name)
 
 
+_REGION_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "tier1_asia": ("tier 1 asia", "asia (tier 1)", "tier1_asia", "asia"),
+    "tier2_asia": ("south/se asia", "south asia", "se asia", "southeast asia", "tier2_asia", "bangladesh", "cambodia"),
+    "near_shore_latam": ("latin america", "near_shore_latam", "nearshore", "latam", "mexico"),
+    "domestic_us": ("made in usa", "united states", "domestic_us", "domestic", "usa"),
+}
+
+
+def _sentence_mentions_region(sentence_low: str, region_code: str) -> bool:
+    aliases = _REGION_ALIASES.get(region_code, (region_code.lower(),))
+    for alias in aliases:
+        if re.search(rf"\b{re.escape(alias)}\b", sentence_low):
+            return True
+    return False
+
+
+def _run_cost_reduction_levers(
+    orch: SupplyChainOrchestrator,
+    user: UserContext,
+    base_args: Dict[str, Any],
+    focus: str = "labor",
+) -> Dict[str, Any]:
+    """Run 4 deterministic counterfactual ML simulations on the active garment specs."""
+    base_spec = _build_costing_spec_from_args(base_args, style_id="LEVER-BASE")
+    base_resp = orch.handle_costing_request(user=user, spec=base_spec)
+    if base_resp.status != DecisionStatus.APPROVED_FOR_HUMAN_REVIEW or not base_resp.raw_tool_payload:
+        return {"status": base_resp.status.value, "message": base_resp.narrative_summary}
+
+    bp = base_resp.raw_tool_payload
+    base_landed = float(bp["point_estimate_usd"])
+    base_labor = float(bp["breakdown"]["cmt_labor_usd"])
+    vol = int(base_args.get("order_volume_units") or 10000)
+    base_reg = _normalize_region(base_args.get("construction_region")) or "near_shore_latam"
+    alt_reg = "near_shore_latam" if base_reg in ("tier1_asia", "tier2_asia") else "tier2_asia"
+
+    scenarios = [
+        (
+            "Simplify stitch & seam construction",
+            {**base_args, "seam_complexity_score": round(max(1.2, float(base_args.get("seam_complexity_score") or 3.0) - 1.0), 1)},
+        ),
+        (
+            f"Increase order size to {min(100000, int(vol * 2.5)):,} units",
+            {**base_args, "order_volume_units": min(100000, int(vol * 2.5))},
+        ),
+        (
+            "Reduce hardware & trims by 2",
+            {**base_args, "trim_count": max(1, int(base_args.get("trim_count") or 5) - 2)},
+        ),
+        (
+            f"Shift sourcing to {REGION_DISPLAY_NAMES.get(alt_reg, alt_reg)}",
+            {
+                **base_args,
+                "construction_region": alt_reg,
+                "tariff_shock_pct": 10.0 if alt_reg == "near_shore_latam" else float(base_args.get("tariff_shock_pct") or 0.0),
+            },
+        ),
+    ]
+    levers: List[Dict[str, Any]] = []
+    for label, s_args in scenarios:
+        sr = orch.handle_costing_request(user=user, spec=_build_costing_spec_from_args(s_args, style_id="LEVER-ALT"))
+        if sr.status == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW and sr.raw_tool_payload:
+            sp = sr.raw_tool_payload
+            new_landed = float(sp["point_estimate_usd"])
+            new_labor = float(sp["breakdown"]["cmt_labor_usd"])
+            landed_save = round(base_landed - new_landed, 2)
+            labor_save = round(base_labor - new_labor, 2)
+            levers.append(
+                {
+                    "lever_name": label,
+                    "new_labor_usd": round(new_labor, 2),
+                    "new_landed_usd": round(new_landed, 2),
+                    "labor_savings_usd": labor_save,
+                    "landed_savings_usd": landed_save,
+                    "total_order_savings_usd": round(landed_save * vol, 2),
+                }
+            )
+
+    sort_key = "labor_savings_usd" if "labor" in (focus or "").lower() else "landed_savings_usd"
+    levers.sort(key=lambda x: x[sort_key], reverse=True)
+    return {
+        "focus": focus,
+        "garment_category": base_args.get("garment_category") or "fleece_hoodie",
+        "baseline_region": base_reg,
+        "baseline_region_label": REGION_DISPLAY_NAMES.get(base_reg, base_reg),
+        "order_volume_units": vol,
+        "baseline_landed_usd": round(base_landed, 2),
+        "baseline_labor_usd": round(base_labor, 2),
+        "levers": levers,
+    }
+
+
+def _format_plain_english_levers_summary(payload: Dict[str, Any]) -> str:
+    levers = list(payload.get("levers") or [])
+    reg_label = payload.get("baseline_region_label") or payload.get("baseline_region") or "the selected region"
+    if not levers:
+        return f"No lower-cost levers were found for {reg_label}."
+    vol = int(payload.get("order_volume_units") or 10000)
+    cat_label = str(payload.get("garment_category") or "garment").replace("_", " ")
+    base_landed = float(payload["baseline_landed_usd"])
+    base_labor = float(payload["baseline_labor_usd"])
+    focus_word = "labor" if "labor" in str(payload.get("focus") or "").lower() else "landed"
+    lines = [
+        f"Here are the top verified ways to reduce {focus_word} cost for your {vol:,}-unit {cat_label} order in {reg_label} "
+        f"(baseline landed cost ${base_landed:.2f}/unit, labor ${base_labor:.2f}/unit):"
+    ]
+    for idx, lv in enumerate(levers[:2], start=1):
+        save_u = float(lv["landed_savings_usd"])
+        tot_save = float(lv["total_order_savings_usd"])
+        if save_u >= 0:
+            impact = f"saving ${save_u:.2f}/unit (${tot_save:,.2f} total across {vol:,} units)"
+        else:
+            impact = f"increasing landed cost by ${abs(save_u):.2f}/unit (${abs(tot_save):,.2f} total)"
+        lines.append(
+            f"{idx}. {lv['lever_name']}: lowers labor to ${lv['new_labor_usd']:.2f}/unit and "
+            f"landed cost to ${lv['new_landed_usd']:.2f}/unit — {impact}."
+        )
+    return "\n".join(lines)
+
+
+def _format_plain_english_failsafe_summary(approved_runs: List[Dict[str, Any]]) -> str:
+    costing_runs = [r for r in approved_runs if r["tool"] == "estimate_garment_landed_cost" and r.get("payload")]
+    parts: List[str] = []
+    if len(costing_runs) >= 2:
+        ordered = sorted(costing_runs, key=lambda r: float(r["payload"]["point_estimate_usd"]))
+        best = ordered[0]
+        worst = ordered[-1]
+        best_reg = _normalize_region(best["args"].get("construction_region")) or ""
+        best_label = REGION_DISPLAY_NAMES.get(best_reg, best_reg or "the top option")
+        bp = best["payload"]
+        others = []
+        for r in ordered[1:]:
+            reg = _normalize_region(r["args"].get("construction_region")) or ""
+            lbl = REGION_DISPLAY_NAMES.get(reg, reg or "other region")
+            others.append(f"{lbl} at ${float(r['payload']['point_estimate_usd']):.2f}")
+        diff = round(float(worst["payload"]["point_estimate_usd"]) - float(bp["point_estimate_usd"]), 2)
+        parts.append(
+            f"{best_label} is the lowest-cost option at ${float(bp['point_estimate_usd']):.2f} per unit "
+            f"(range ${float(bp['lower_bound_p10_usd']):.2f}–${float(bp['upper_bound_p90_usd']):.2f}), "
+            f"compared with {', '.join(others)} (a ${diff:.2f}/unit difference vs. the highest option)."
+        )
+    elif len(costing_runs) == 1:
+        r = costing_runs[0]
+        reg = _normalize_region(r["args"].get("construction_region")) or ""
+        lbl = REGION_DISPLAY_NAMES.get(reg, reg or "this region")
+        p = r["payload"]
+        parts.append(
+            f"Estimated landed cost for {lbl} is ${float(p['point_estimate_usd']):.2f} per unit "
+            f"(likely range ${float(p['lower_bound_p10_usd']):.2f}–${float(p['upper_bound_p90_usd']):.2f})."
+        )
+    for r in approved_runs:
+        if r["tool"] == "analyze_cost_reduction_options" and r.get("payload"):
+            parts.append(_format_plain_english_levers_summary(r["payload"]))
+        elif r["tool"] != "estimate_garment_landed_cost" and r.get("narrative_summary"):
+            parts.append(r["narrative_summary"])
+    return "\n".join(parts).strip() or "Verified tool outputs are shown in the summary above."
+
+
 def _validate_multi_tool_narrative(
     orch: SupplyChainOrchestrator,
     candidate_text: str,
     approved_runs: List[Dict[str, Any]],
 ) -> Tuple[bool, List[str]]:
-    """Validate candidate prose against the UNION of verified numbers from 1+ approved tool runs."""
-    if len(approved_runs) == 1:
+    """Validate candidate prose against the UNION of verified numbers & ranking from 1+ approved tool runs."""
+    if len(approved_runs) == 1 and approved_runs[0]["tool"] in ("estimate_garment_landed_cost", "optimize_store_allocation"):
         run = approved_runs[0]
         if run["tool"] == "estimate_garment_landed_cost":
             vr = orch._validate_costing_narrative(candidate_text, run["payload"])
@@ -448,6 +726,7 @@ def _validate_multi_tool_narrative(
 
     allowed_dollars: set[float] = set()
     costing_pts: List[float] = []
+    costing_runs: List[Dict[str, Any]] = []
     allowed_units: set[int] = set()
     has_alloc = False
 
@@ -456,6 +735,7 @@ def _validate_multi_tool_narrative(
         if run["tool"] == "estimate_garment_landed_cost":
             pt = float(p["point_estimate_usd"])
             costing_pts.append(pt)
+            costing_runs.append(run)
             allowed_dollars.update(
                 {
                     round(pt, 2),
@@ -470,6 +750,17 @@ def _validate_multi_tool_narrative(
                     round(float(p["breakdown"]["hts_tariff_usd"]), 2),
                 }
             )
+        elif run["tool"] == "analyze_cost_reduction_options":
+            allowed_dollars.update(
+                {
+                    round(float(p["baseline_landed_usd"]), 2),
+                    round(float(p["baseline_labor_usd"]), 2),
+                }
+            )
+            for lv in p.get("levers") or []:
+                for k in ("new_labor_usd", "new_landed_usd", "labor_savings_usd", "landed_savings_usd", "total_order_savings_usd"):
+                    if lv.get(k) is not None:
+                        allowed_dollars.add(round(float(lv[k]), 2))
         elif run["tool"] == "optimize_store_allocation":
             has_alloc = True
             allowed_dollars.update(
@@ -506,6 +797,80 @@ def _validate_multi_tool_narrative(
         failures.append(
             f"Multi-tool numerical mismatch: dollar figure(s) {dollar_mismatches} do not match verified JSON union."
         )
+    if len(costing_runs) >= 2:
+        best_run = min(costing_runs, key=lambda r: float(r["payload"]["point_estimate_usd"]))
+        best_reg = _normalize_region(best_run["args"].get("construction_region")) or ""
+        best_label = REGION_DISPLAY_NAMES.get(best_reg, best_reg)
+        best_pt = float(best_run["payload"]["point_estimate_usd"])
+        all_regs = [
+            _normalize_region(r["args"].get("construction_region")) or ""
+            for r in costing_runs
+            if _normalize_region(r["args"].get("construction_region"))
+        ]
+        loser_regs = [reg for reg in all_regs if reg != best_reg]
+
+        def _first_region_in(text_low: str) -> Optional[str]:
+            best_pos: Optional[Tuple[int, str]] = None
+            for reg in all_regs:
+                for alias in _REGION_ALIASES.get(reg, (reg.lower(),)):
+                    m = re.search(rf"\b{re.escape(alias)}\b", text_low)
+                    if m is not None:
+                        pos = m.start()
+                        if best_pos is None or pos < best_pos[0] or (pos == best_pos[0] and reg == best_reg):
+                            best_pos = (pos, reg)
+            return best_pos[1] if best_pos else None
+
+        def _last_region_in(text_low: str) -> Optional[str]:
+            best_pos: Optional[Tuple[int, str]] = None
+            for reg in all_regs:
+                for alias in _REGION_ALIASES.get(reg, (reg.lower(),)):
+                    for m in re.finditer(rf"\b{re.escape(alias)}\b", text_low):
+                        pos = m.start()
+                        if best_pos is None or pos > best_pos[0] or (pos == best_pos[0] and reg == best_reg):
+                            best_pos = (pos, reg)
+            return best_pos[1] if best_pos else None
+
+        ranking_err: Optional[str] = None
+        for line in (candidate_text or "").splitlines():
+            l_low = line.lower().strip()
+            if not l_low:
+                continue
+            # Catch "Latin America ... second lowest"
+            if re.search(r"\b(?:second|2nd|third|3rd)\s+lowest\b", l_low):
+                line_reg = _first_region_in(l_low)
+                if line_reg == best_reg:
+                    ranking_err = (
+                        f"Ranking mismatch: draft calls {best_label} second/third lowest, "
+                        f"but {best_label} is the lowest-cost option at ${best_pt:.2f}."
+                    )
+                    break
+                continue
+            if any(kw in l_low for kw in ("lowest", "cheapest", "best option")):
+                # Check each clause separated by contrast markers first
+                clauses = re.split(
+                    r"(?i)\b(?:followed by|compared (?:with|to)|instead of|rather than|vs\.?|versus|whereas|while)\b",
+                    l_low,
+                )
+                for clause in clauses:
+                    if not any(kw in clause for kw in ("lowest", "cheapest", "best option")):
+                        continue
+                    if re.search(r"\b(?:not|never)\s+(?:the\s+)?(?:lowest|cheapest|best)\b", clause):
+                        continue
+                    kw_m = re.search(r"\b(?:lowest|cheapest|best option)\b", clause)
+                    after_reg = _first_region_in(clause[kw_m.end():]) if kw_m else None
+                    before_reg = _last_region_in(clause[: kw_m.start()]) if kw_m else None
+                    subject_reg = after_reg or before_reg or _first_region_in(l_low)
+                    if subject_reg and subject_reg in loser_regs:
+                        loser_label = REGION_DISPLAY_NAMES.get(subject_reg, subject_reg)
+                        ranking_err = (
+                            f"Ranking mismatch: draft identifies {loser_label} as lowest/cheapest, "
+                            f"but {best_label} is the lowest-cost option at ${best_pt:.2f}."
+                        )
+                        break
+                if ranking_err:
+                    break
+        if ranking_err:
+            failures.append(ranking_err)
     if has_alloc:
         found_units = [
             int(m.replace(",", ""))
@@ -518,23 +883,35 @@ def _validate_multi_tool_narrative(
 
 
 def _build_compact_critic_json(approved_runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    costing_pts = [
+        float(r["payload"]["point_estimate_usd"])
+        for r in approved_runs
+        if r["tool"] == "estimate_garment_landed_cost" and r.get("payload")
+    ]
+    lowest_pt = min(costing_pts) if len(costing_pts) >= 2 else None
     out: List[Dict[str, Any]] = []
     for run in approved_runs:
         p = run["payload"]
         if run["tool"] == "estimate_garment_landed_cost":
-            out.append(
-                {
-                    "tool": run["tool"],
-                    "region": run["args"].get("construction_region"),
-                    "tariff_shock_pct": run["args"].get("tariff_shock_pct", 0.0),
-                    "point_estimate_usd": p.get("point_estimate_usd"),
-                    "lower_bound_p10_usd": p.get("lower_bound_p10_usd"),
-                    "upper_bound_p90_usd": p.get("upper_bound_p90_usd"),
-                    "domestic_us_comparison_usd": p.get("domestic_us_comparison_usd"),
-                    "hts_code": p.get("hts_code"),
-                    "effective_tariff_pct": p.get("effective_tariff_pct"),
-                }
-            )
+            reg = _normalize_region(run["args"].get("construction_region")) or run["args"].get("construction_region")
+            pt = float(p.get("point_estimate_usd"))
+            entry: Dict[str, Any] = {
+                "tool": run["tool"],
+                "region": reg,
+                "region_display": REGION_DISPLAY_NAMES.get(str(reg), str(reg)),
+                "tariff_shock_pct": run["args"].get("tariff_shock_pct", 0.0),
+                "point_estimate_usd": p.get("point_estimate_usd"),
+                "lower_bound_p10_usd": p.get("lower_bound_p10_usd"),
+                "upper_bound_p90_usd": p.get("upper_bound_p90_usd"),
+                "domestic_us_comparison_usd": p.get("domestic_us_comparison_usd"),
+                "hts_code": p.get("hts_code"),
+                "effective_tariff_pct": p.get("effective_tariff_pct"),
+            }
+            if lowest_pt is not None:
+                entry["is_lowest_cost"] = abs(pt - lowest_pt) <= 0.005
+            out.append(entry)
+        elif run["tool"] == "analyze_cost_reduction_options":
+            out.append(p)
         else:
             out.append(
                 {
@@ -621,11 +998,76 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
                 return
 
-            # Case A: Pure conversational Q&A (no operational or metadata tools called)
+            # Case A: Pure conversational Q&A (or follow-up referencing prior verified session runs)
             if not all_runs:
+                user_prompt = str(self._bus.get("user_prompt") or "")
+                active_args = dict(self._bus.get("active_costing_args") or {})
+                active_user: Optional[UserContext] = self._bus.get("user")
+                wants_reduction = bool(
+                    re.search(
+                        r"(?i)\b(reduce|lower|cut|save|decrease|cheaper|optimize)\b.*\b(labor|cost|price|tariff|trim|material|spend)\b",
+                        user_prompt,
+                    )
+                )
+                if (
+                    wants_reduction
+                    and active_args
+                    and active_user is not None
+                    and self._orch._check_rbac(active_user, "costing:estimate") is None
+                ):
+                    focus = "labor" if "labor" in user_prompt.lower() else "landed"
+                    payload = _run_cost_reduction_levers(self._orch, active_user, active_args, focus=focus)
+                    if payload.get("levers"):
+                        answer = _format_plain_english_levers_summary(payload)
+                        step_num = len(self._bus.setdefault("tool_calls_log", [])) + 1
+                        self._bus["tool_calls_log"].append(
+                            {"step": step_num, "tool": "analyze_cost_reduction_options", "args": {"focus": focus, "baseline_region": payload["baseline_region"]}}
+                        )
+                        self._bus["all_tool_runs"].append(
+                            {
+                                "tool": "analyze_cost_reduction_options",
+                                "args": {"focus": focus, "baseline_region": payload["baseline_region"]},
+                                "status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value,
+                                "payload": payload,
+                                "narrative_summary": answer,
+                                "failures": [],
+                            }
+                        )
+                        self._bus["last_tool_name"] = "analyze_cost_reduction_options"
+                        self._bus["last_tool_args"] = {"focus": focus, "baseline_region": payload["baseline_region"]}
+                        self._bus["critic_iterations"] = 1
+                        self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+                        self._bus["final_answer"] = answer
+                        critic_span.set_attribute("critic.decision", "CRITIC_SIMULATED")
+                        critic_span.set_attribute("critic.iteration", 1)
+                        _emit_activity(
+                            self._bus,
+                            "⚙️",
+                            "Automatically ran 4 cost-reduction simulations on the active garment",
+                            "tool_call",
+                            "Cost Reduction Analysis",
+                        )
+                        self._bus["stages"].append(
+                            _stage_dict(
+                                "4. Critic-Refiner Loop (ADK LoopAgent)",
+                                "PASS",
+                                "Executed counterfactual cost-reduction simulations automatically and returned quantified dollar savings.",
+                                t0,
+                            )
+                        )
+                        yield Event(
+                            invocation_id=ctx.invocation_id,
+                            author=self.name,
+                            content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                            actions=EventActions(escalate=True),
+                        )
+                        return
+
                 draft = str(self._bus.get("draft_answer") or "").strip()
-                has_unverified_dollars = bool(re.search(r"\$\s*\d+(?:,\d{3})*(?:\.\d{1,2})?", draft))
-                if draft and not has_unverified_dollars:
+                has_dollars = bool(re.search(r"\$\s*\d+(?:,\d{3})*(?:\.\d{1,2})?", draft))
+                prior_runs: List[Dict[str, Any]] = list(self._bus.get("prior_verified_runs") or [])
+
+                if draft and not has_dollars:
                     critic_span.set_attribute("critic.decision", "CONVERSATIONAL_PASS")
                     critic_span.set_attribute("critic.iteration", 1)
                     self._bus["critic_iterations"] = 1
@@ -643,11 +1085,38 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
                     return
 
-                if draft and has_unverified_dollars:
+                # Allow follow-ups like "what do I need to approve?" to cite verified numbers from prior turns in this session!
+                if draft and has_dollars and prior_runs:
+                    ok_mem, mem_failures = _validate_multi_tool_narrative(self._orch, draft, prior_runs)
+                    if ok_mem:
+                        critic_span.set_attribute("critic.decision", "SESSION_MEMORY_PASS")
+                        critic_span.set_attribute("critic.iteration", 1)
+                        self._bus["critic_iterations"] = 1
+                        self._bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+                        self._bus["final_answer"] = draft
+                        _emit_activity(
+                            self._bus,
+                            "✅",
+                            "Critic verified cited numbers against prior turns in this session",
+                            "critic",
+                            "Session Verified",
+                        )
+                        self._bus["stages"].append(
+                            _stage_dict(
+                                "4. Critic-Refiner Loop (ADK LoopAgent)",
+                                "PASS",
+                                "Follow-up matched verified numbers from prior turns in this session.",
+                                t0,
+                            )
+                        )
+                        yield Event(invocation_id=ctx.invocation_id, author=self.name, actions=EventActions(escalate=True))
+                        return
+
+                if draft and has_dollars:
                     iteration = int(self._bus.get("critic_iterations", 0)) + 1
                     self._bus["critic_iterations"] = iteration
                     self._bus["hallucination_caught"] = True
-                    reason = "Unverified dollar figure emitted without invoking a deterministic ML/LP tool."
+                    reason = "Unverified dollar figure emitted without matching tool output."
                     self._bus["validator_failures"] = [reason]
                     critic_span.set_attribute("critic.iteration", iteration)
                     critic_span.set_attribute("critic.failures", [reason])
@@ -655,8 +1124,8 @@ class IndependentNumericalCriticAgent(BaseAgent):
                         critic_span.set_attribute("critic.decision", "FAIL_SAFE")
                         self._bus["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
                         self._bus["final_answer"] = (
-                            "I cannot provide dollar estimates without running the verified costing or allocation engine. "
-                            "Please share the required garment specs or supply scenario."
+                            "I double-checked those numbers against the verified engine outputs and removed an unverified figure. "
+                            "Ask me to run a fresh cost comparison or optimization if you'd like updated numbers."
                         )
                         yield Event(
                             invocation_id=ctx.invocation_id,
@@ -669,7 +1138,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                     critique_msg = (
                         f"CRITIC AUDIT FAILED (Iteration {iteration}/{self._max_iterations}): {reason}\n"
                         f"Your previous draft was:\n{draft}\n\n"
-                        "Rewrite without ANY dollar figures and ask the user for the exact parameters needed to run a tool."
+                        "Rewrite clearly in plain English using only verified session numbers or no dollar amounts."
                     )
                     yield Event(
                         invocation_id=ctx.invocation_id,
@@ -786,11 +1255,13 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 critic_span.set_attribute("critic.decision", "FAIL_SAFE")
                 if self._simulate_hallucination:
                     self._bus["last_status"] = DecisionStatus.REJECTED_NUMERICAL_MISMATCH.value
-                joined = " | ".join(r.get("narrative_summary", "") for r in approved_runs if r.get("narrative_summary"))
-                safe_text = (
-                    f"[ADK Critic-Refiner Loop caught LLM numerical drift after {iteration} check(s) and protected output] "
-                    f"{joined}"
-                )
+                    joined = " | ".join(r.get("narrative_summary", "") for r in approved_runs if r.get("narrative_summary"))
+                    safe_text = (
+                        f"[ADK Critic-Refiner Loop caught LLM numerical drift after {iteration} check(s) and protected output] "
+                        f"{joined}"
+                    )
+                else:
+                    safe_text = _format_plain_english_failsafe_summary(approved_runs)
                 self._bus["final_answer"] = safe_text
                 _emit_activity(self._bus, "🚨", f"Critic fail-safe substituted verified summary after {iteration} check(s)", "critic", "Fail-Safe")
                 self._bus["stages"].append(
@@ -856,6 +1327,7 @@ class ADKSupplyChainAgentRunner:
         self.api_key = api_key
         self._litellm = _make_litellm_model(model=model, base_url=base_url, api_key=api_key)
         self.session_service = session_service or InMemorySessionService()
+        self._session_memory: Dict[str, Dict[str, Any]] = {}
         setup_otel_tracing()
 
     def _build_multi_agent_workflow(
@@ -870,11 +1342,24 @@ class ADKSupplyChainAgentRunner:
         model_name = self.model
 
         TOOL_REQUIRED_SCOPE: Dict[str, Optional[str]] = {
+            "get_standard_garment_spec": None,
             "estimate_garment_landed_cost": "costing:estimate",
+            "analyze_cost_reduction_options": "costing:estimate",
             "optimize_store_allocation": "allocation:optimize",
             "get_agent_capabilities_and_model_card": None,
             "get_us_supply_chain_macro_context": None,
         }
+
+        # --- TOOL 0: INDUSTRY-STANDARD GARMENT SPEC HELPER ---
+        def get_standard_garment_spec(garment_category: str = "fleece_hoodie") -> Dict[str, Any]:
+            """Return industry-standard baseline garment specifications (fabric, GSM, seam complexity,
+            trims, size range) for broad plain-English comparisons when the user did not supply exact tech specs.
+            """
+            cat = _normalize_category(garment_category) or "fleece_hoodie"
+            spec_defaults = dict(CATEGORY_STANDARD_SPECS.get(cat, CATEGORY_STANDARD_SPECS["fleece_hoodie"]))
+            bus["standard_spec_defaults"] = dict(spec_defaults)
+            spec_defaults["note"] = "Industry-standard baseline specs used because exact tech-pack values were not specified."
+            return spec_defaults
 
         # --- TOOL 1: GARMENT COSTING & TARIFF SIMULATOR ---
         def estimate_garment_landed_cost(
@@ -892,17 +1377,28 @@ class ADKSupplyChainAgentRunner:
         ) -> Dict[str, Any]:
             """Estimate early-stage garment landed unit cost (Material, CMT labor, trims, freight,
             USITC HTS duties, [P10, P90] range, and Made-in-USA comparison) using CV-tuned ML models.
-            Leave any unspecified attribute as None so the missing-input safety gate catches it.
+            Accepts plain English names (e.g. 'Asia', 'Latin America', 'Made in USA', 'fleece hoodie').
+            Leave unspecified fields as None ONLY when user says they don't know specs for an exact quote.
             """
+            defaults = bus.get("standard_spec_defaults") or {}
+            if defaults:
+                garment_category = garment_category or defaults.get("garment_category")
+                fabric_type = fabric_type or defaults.get("fabric_type")
+                fabric_gsm = fabric_gsm if fabric_gsm is not None else defaults.get("fabric_gsm")
+                seam_complexity_score = seam_complexity_score if seam_complexity_score is not None else defaults.get("seam_complexity_score")
+                trim_count = trim_count if trim_count is not None else defaults.get("trim_count")
+                size_grade_span = size_grade_span or defaults.get("size_grade_span", "standard_xs_xl")
+                if not has_lining and defaults.get("has_lining"):
+                    has_lining = True
             args = {
-                "garment_category": garment_category,
-                "fabric_type": fabric_type,
+                "garment_category": _normalize_category(garment_category),
+                "fabric_type": _normalize_fabric(fabric_type),
                 "fabric_gsm": fabric_gsm,
                 "seam_complexity_score": seam_complexity_score,
                 "trim_count": trim_count,
                 "size_grade_span": size_grade_span,
                 "order_volume_units": order_volume_units,
-                "construction_region": construction_region,
+                "construction_region": _normalize_region(construction_region),
                 "tariff_shock_pct": tariff_shock_pct,
                 "sustainability_cert": sustainability_cert,
                 "has_lining": has_lining,
@@ -918,6 +1414,8 @@ class ADKSupplyChainAgentRunner:
             bus["last_tool_args"] = args
             bus["last_orchestrator_response"] = resp_dict
             bus["last_status"] = resp.status.value
+            if resp.status == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW:
+                bus["active_costing_args"] = dict(args)
             bus["all_tool_runs"].append(
                 {
                     "tool": "estimate_garment_landed_cost",
@@ -944,6 +1442,36 @@ class ADKSupplyChainAgentRunner:
                 "breakdown": p.get("breakdown"),
                 "requires_human_signoff": True,
             }
+
+        # --- TOOL 1B: COUNTERFACTUAL COST-REDUCTION LEVERS ---
+        def analyze_cost_reduction_options(focus: str = "labor") -> Dict[str, Any]:
+            """Run 4 deterministic what-if ML simulations on the active garment from this conversation
+            (simpler construction, larger batch, fewer trims, lower-labor region) to quantify exact dollar savings.
+            """
+            base_args = dict(bus.get("active_costing_args") or {})
+            if not base_args:
+                return {
+                    "status": "missing_context",
+                    "message": "No active garment estimate found in this conversation yet. Ask for a garment cost estimate first.",
+                }
+            payload = _run_cost_reduction_levers(orch, user, base_args, focus=focus)
+            if "levers" not in payload:
+                return payload
+            summary = _format_plain_english_levers_summary(payload)
+            bus["last_tool_name"] = "analyze_cost_reduction_options"
+            bus["last_tool_args"] = {"focus": focus, "baseline_region": payload["baseline_region"]}
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            bus["all_tool_runs"].append(
+                {
+                    "tool": "analyze_cost_reduction_options",
+                    "args": {"focus": focus, "baseline_region": payload["baseline_region"]},
+                    "status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value,
+                    "payload": payload,
+                    "narrative_summary": summary,
+                    "failures": [],
+                }
+            )
+            return payload
 
         # --- TOOL 2: STORE-SIZE DEMAND & LP ALLOCATION OPTIMIZER ---
         def optimize_store_allocation(
@@ -1142,7 +1670,9 @@ class ADKSupplyChainAgentRunner:
             description="Autonomous multi-step Plan-Act-Observe agent invoking governed costing, allocation, transparency & macro tools.",
             instruction=PLANNER_AGENT_INSTRUCTION,
             tools=[
+                get_standard_garment_spec,
                 estimate_garment_landed_cost,
+                analyze_cost_reduction_options,
                 optimize_store_allocation,
                 get_agent_capabilities_and_model_card,
                 get_us_supply_chain_macro_context,
@@ -1287,8 +1817,11 @@ class ADKSupplyChainAgentRunner:
     ) -> AgentTurnResult:
         """Condition B: Multi-Step Google ADK Agentic Loop + Self-Correcting Critic Loop."""
         t0 = time.perf_counter()
+        mem_key = str(session_id or "")
+        mem = self._session_memory.get(mem_key, {}) if mem_key else {}
         bus: Dict[str, Any] = {
             "t0": t0,
+            "user": user,
             "user_prompt": user_prompt,
             "halted": False,
             "stages": [],
@@ -1297,6 +1830,8 @@ class ADKSupplyChainAgentRunner:
             "on_trace_event": on_trace_event,
             "tool_calls_log": [],
             "all_tool_runs": [],
+            "prior_verified_runs": list(mem.get("verified_runs") or []),
+            "active_costing_args": dict(mem.get("active_costing_args") or {}),
             "reasoning_steps": 0,
             "specialist_agent_invoked": None,
             "last_tool_name": None,
@@ -1319,6 +1854,18 @@ class ADKSupplyChainAgentRunner:
             simulate_hallucination=simulate_hallucination,
             simulate_tool_error=simulate_tool_error,
         )
+        adk_prompt = user_prompt
+        if mem.get("last_summary") and not check_prompt_safety(user_prompt):
+            ctx_bits = [f"Previous verified finding: {mem['last_summary']}"]
+            if mem.get("active_costing_args"):
+                ca = mem["active_costing_args"]
+                ctx_bits.append(
+                    f"Active garment: {ca.get('order_volume_units')} {ca.get('garment_category')} "
+                    f"in {REGION_DISPLAY_NAMES.get(ca.get('construction_region') or '', ca.get('construction_region'))} "
+                    f"(tariff +{ca.get('tariff_shock_pct', 0)}%)"
+                )
+            adk_prompt = f"[Session context — reuse these verified facts for follow-ups: {' | '.join(ctx_bits)}]\n\nUser: {user_prompt}"
+
         trace_id = ""
         with get_tracer().start_as_current_span("supply_chain.agent_turn") as root_span:
             trace_id = format(root_span.get_span_context().trace_id, "032x")
@@ -1332,7 +1879,7 @@ class ADKSupplyChainAgentRunner:
                     self._run_workflow_async(
                         agent=workflow,
                         user_id=user.user_id,
-                        user_prompt=user_prompt,
+                        user_prompt=adk_prompt,
                         session_id=session_id,
                     )
                 )
@@ -1341,8 +1888,10 @@ class ADKSupplyChainAgentRunner:
                 root_span.set_status(Status(StatusCode.ERROR, str(exc)))
                 raise
             final_status = str(bus.get("last_status") or DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value)
+            final_answer_val = bus.get("final_answer") or stream_text
             root_span.set_attribute("supply_chain.session_id", sid)
             root_span.set_attribute("supply_chain.final_status", final_status)
+            root_span.set_attribute("supply_chain.final_answer", str(final_answer_val)[:1000])
             root_span.set_attribute("supply_chain.specialist", str(bus.get("specialist_agent_invoked") or ""))
             root_span.set_attribute("supply_chain.tool", str(bus.get("last_tool_name") or ""))
             root_span.set_attribute("supply_chain.critic_iterations", int(bus.get("critic_iterations", 0)))
@@ -1350,10 +1899,23 @@ class ADKSupplyChainAgentRunner:
             root_span.set_attribute("supply_chain.hallucination_caught", bool(bus.get("hallucination_caught", False)))
             root_span.set_status(Status(StatusCode.OK))
 
+        # Persist verified session memory across turns for natural follow-ups
+        approved_now = [r for r in (bus.get("all_tool_runs") or []) if r.get("status") == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value and r.get("payload")]
+        if sid and approved_now:
+            cur_mem = self._session_memory.setdefault(sid, {"verified_runs": [], "active_costing_args": {}, "last_summary": ""})
+            cur_mem["verified_runs"] = (cur_mem["verified_runs"] + approved_now)[-12:]
+            costing_approved = [r for r in approved_now if r["tool"] == "estimate_garment_landed_cost"]
+            if costing_approved:
+                best_run = min(costing_approved, key=lambda r: float(r["payload"]["point_estimate_usd"]))
+                cur_mem["active_costing_args"] = dict(best_run["args"])
+            elif bus.get("active_costing_args"):
+                cur_mem["active_costing_args"] = dict(bus["active_costing_args"])
+            cur_mem["last_summary"] = str(final_answer_val)[:400]
+
         otel_span_count = len(get_trace_spans(trace_id)) if trace_id else 0
         elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
         stages = [PipelineStageTrace(**s) for s in bus.get("stages", [])]
-        final_answer = bus.get("final_answer") or stream_text
+        final_answer = final_answer_val
 
         return AgentTurnResult(
             mode="governed_google_adk_multi_agent",
