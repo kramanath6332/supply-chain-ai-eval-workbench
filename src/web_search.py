@@ -141,7 +141,8 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> 
         raw = json.loads(resp.read().decode("utf-8", errors="replace"))
     if not isinstance(raw, list):
         return []
-    out: List[Dict[str, str]] = []
+    all_items: List[Dict[str, str]] = []
+    apparel_items: List[Dict[str, str]] = []
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -151,18 +152,25 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> 
         special = str(item.get("special") or "").strip()
         if not htsno and not desc:
             continue
-        if not general and len(out) >= 1:
+        row = {
+            "htsno": htsno,
+            "description": desc[:220],
+            "general": general,
+            "special": special[:180],
+            "url": "https://hts.usitc.gov/",
+            "source": "USITC HTS Live API",
+        }
+        all_items.append(row)
+        if htsno.startswith(("61", "62")):
+            apparel_items.append(row)
+
+    # Prefer official Knit & Woven Apparel chapters (61 & 62) over plastics/furskins/paper
+    pool = apparel_items if apparel_items else all_items
+    out: List[Dict[str, str]] = []
+    for row in pool:
+        if not row["general"] and len(out) >= 1:
             continue
-        out.append(
-            {
-                "htsno": htsno,
-                "description": desc[:220],
-                "general": general,
-                "special": special[:180],
-                "url": "https://hts.usitc.gov/",
-                "source": "USITC HTS Live API",
-            }
-        )
+        out.append(row)
         if len(out) >= max_items:
             break
     return out
@@ -170,32 +178,55 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> 
 
 def _fetch_federal_register(query: str, max_results: int = 3, timeout: float = 6.0) -> List[Dict[str, str]]:
     term = _simplify_search_term(query, max_words=4)
-    # Federal Register matches broader policy terms cleanly
     low = term.lower()
-    if any(k in low for k in ("hoodie", "sweatshirt", "fleece", "shirt", "jacket", "legging", "coat")):
-        term = "apparel tariff"
-    url = f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}&conditions[term]={urllib.parse.quote(term)}"
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    docs = data.get("results") or []
-    out: List[Dict[str, str]] = []
-    for d in docs[:max_results]:
-        title = str(d.get("title") or "").strip()
-        html_url = str(d.get("html_url") or "").strip()
-        if not title or not html_url:
-            continue
-        pub_date = str(d.get("publication_date") or "").strip()
-        abstract = str(d.get("abstract") or "").strip()
-        out.append(
-            {
-                "title": title[:180],
-                "url": html_url,
-                "snippet": abstract[:280] if abstract else f"Official U.S. Federal Register notice ({pub_date}).",
-                "date": pub_date,
-                "source": "Federal Register",
-            }
+    is_apparel_trade = any(
+        k in low for k in ("apparel", "outerwear", "garment", "textile", "hoodie", "sweatshirt", "fleece", "shirt", "jacket", "legging", "coat", "tariff", "hts")
+    )
+    urls: List[str] = []
+    if is_apparel_trade:
+        agency_params = (
+            "&conditions[agencies][]=international-trade-commission"
+            "&conditions[agencies][]=trade-representative-office-of-united-states"
+            "&conditions[agencies][]=customs-and-border-protection"
         )
+        urls.append(
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
+            f"&conditions[term]={urllib.parse.quote('Harmonized Tariff apparel')}{agency_params}"
+        )
+        urls.append(
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
+            f"&conditions[term]={urllib.parse.quote('apparel tariff')}"
+        )
+    else:
+        urls.append(
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
+            f"&conditions[term]={urllib.parse.quote(term)}"
+        )
+
+    out: List[Dict[str, str]] = []
+    for url in urls:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        docs = data.get("results") or []
+        for d in docs[:max_results]:
+            title = str(d.get("title") or "").strip()
+            html_url = str(d.get("html_url") or "").strip()
+            if not title or not html_url:
+                continue
+            pub_date = str(d.get("publication_date") or "").strip()
+            abstract = str(d.get("abstract") or "").strip()
+            out.append(
+                {
+                    "title": title[:180],
+                    "url": html_url,
+                    "snippet": abstract[:280] if abstract else f"Official U.S. Federal Register notice ({pub_date}).",
+                    "date": pub_date,
+                    "source": "Federal Register",
+                }
+            )
+        if out:
+            break
     return out
 
 

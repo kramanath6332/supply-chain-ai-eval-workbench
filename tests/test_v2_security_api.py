@@ -469,3 +469,121 @@ def test_frontend_removes_browser_secrets_and_v1_health_exposes_model(isolated_s
     assert r_h.status_code == 200
     data = r_h.json()
     assert "provider" in data and "model" in data and data["model"]
+    assert "fallback_chain" in data and isinstance(data["fallback_chain"], list)
+
+
+def test_3tier_llm_failover_chain_and_429_recovery(isolated_store, monkeypatch):
+    monkeypatch.setenv("MODEL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "gemini-3.7-flash")
+    monkeypatch.setattr(server, "detect_ollama_status", lambda _url: (True, ["qwen2.5:3b"]))
+
+    chain = server._resolve_server_llm_chain()
+    assert [(c["provider"], c["model"]) for c in chain] == [
+        ("gemini", "gemini-3.5-flash-lite"),
+        ("gemini", "gemini-3.7-flash"),
+        ("ollama", "qwen2.5:3b"),
+    ]
+
+    # Simulate Tier 1 throwing 429 RESOURCE_EXHAUSTED, Tier 2 succeeding cleanly
+    calls = []
+
+    class _FakeRunner:
+        def __init__(self, model, **kwargs):
+            self.model = model
+
+        def run_governed_agent(self, user, user_prompt, session_id, on_trace_event=None, web_search_enabled=True):
+            calls.append(self.model)
+            if self.model == "gemini-3.5-flash-lite":
+                raise RuntimeError("429 RESOURCE_EXHAUSTED: Free tier quota exceeded")
+            from src.adk_agent import AgentTurnResult
+            return AgentTurnResult(
+                mode="governed_google_adk_multi_agent",
+                model_name=self.model,
+                user_role=user.role.value,
+                user_prompt=user_prompt,
+                final_status="approved_for_human_review",
+                final_answer="Backup model handled this request cleanly.",
+                session_id=session_id,
+                total_latency_ms=120.0,
+            )
+
+    monkeypatch.setattr(server, "ADKSupplyChainAgentRunner", _FakeRunner)
+
+    client = TestClient(server.app)
+    h_des = _auth_header(UserRole.DESIGNER, "des-fo")
+    sid = client.post("/api/v1/sessions", headers=h_des).json()["session_id"]
+
+    with client.stream("POST", f"/api/v1/sessions/{sid}/turns", json={"prompt": "Hello"}, headers=h_des) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+
+    assert calls == ["gemini-3.5-flash-lite", "gemini-3.7-flash"]
+    assert "switching to backup model" in body
+    assert "Backup model handled this request cleanly." in body
+    audits = isolated_store.list_audit_events(limit=10)
+    assert any(a["action"] == "llm_failover" and "gemini-3.5-flash-lite->gemini-3.7-flash" in (a["detail"] or "") for a in audits)
+
+    # Simulate ALL tiers failing with 429 -> clean RATE_LIMITED error message
+    class _Always429Runner:
+        def __init__(self, model, **kwargs):
+            self.model = model
+
+        def run_governed_agent(self, **kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    monkeypatch.setattr(server, "ADKSupplyChainAgentRunner", _Always429Runner)
+    with client.stream("POST", f"/api/v1/sessions/{sid}/turns", json={"prompt": "Hello again"}, headers=h_des) as resp2:
+        body2 = "".join(resp2.iter_text())
+    assert '"error_code": "RATE_LIMITED"' in body2
+    assert "wait ~30 seconds" in body2
+
+
+def test_region_aware_cost_reduction_levers_and_hts_ch61_62_filter(monkeypatch):
+    from src.adk_agent import ADKSupplyChainAgentRunner, CATEGORY_STANDARD_SPECS
+    from src.allocation_engine import RetailAllocationEngine
+    from src.costing_engine import GarmentCostingEngine
+    from src.router_validator import SupplyChainOrchestrator
+    from src.schemas import UserContext
+    import src.web_search as web_search
+
+    orch = SupplyChainOrchestrator(GarmentCostingEngine(seed=42), RetailAllocationEngine(seed=101))
+    runner = ADKSupplyChainAgentRunner(orch)
+    user = UserContext(user_id="se-reg", role=UserRole.SOURCING_ENGINEER, session_token_valid=True)
+    bus = {
+        "user_prompt": "How can they cut U.S. labor cost?",
+        "active_costing_args": {**CATEGORY_STANDARD_SPECS["puffer_coat"], "construction_region": "near_shore_latam", "order_volume_units": 5000},
+        "all_tool_runs": [],
+        "tool_calls_log": [],
+        "stages": [],
+        "activity_log": [],
+    }
+    wf = runner._build_multi_agent_workflow(user=user, bus=bus)
+    planner = next(a for a in wf.sub_agents if a.name == "supply_chain_agentic_planner")
+    lev_fn = next(t for t in planner.tools if t.__name__ == "analyze_cost_reduction_options")
+    res = lev_fn(focus="labor", region="Made in USA")
+    assert res["baseline_region"] == "domestic_us"
+    assert res["baseline_region_label"] == "Made in USA"
+    assert len(res["levers"]) == 4
+
+    # Verify USITC parser prioritizes Chapters 61 & 62 over plastics/furskins/paper
+    mixed_hts = [
+        {"htsno": "3926.20", "description": "Plastics apparel", "general": "5%"},
+        {"htsno": "4303.10.00", "description": "Furskin apparel", "general": "4%"},
+        {"htsno": "4818.50.00", "description": "Paper apparel", "general": "Free"},
+        {"htsno": "6201.40.75", "description": "Insulated MMF outerwear", "general": "27.7%"},
+    ]
+
+    class _FakeResp:
+        def read(self):
+            return json.dumps(mixed_hts).encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(web_search.urllib.request, "urlopen", lambda req, timeout=6.0: _FakeResp())
+    filtered = web_search._fetch_usitc_hts("apparel")
+    assert len(filtered) == 1
+    assert filtered[0]["htsno"] == "6201.40.75"

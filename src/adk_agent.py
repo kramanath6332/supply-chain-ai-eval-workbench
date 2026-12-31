@@ -69,6 +69,7 @@ APP_NAME = "supply_chain_multi_agent_workbench"
 DEFAULT_OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 DEFAULT_MODEL = os.environ.get("AGENT_LLM_MODEL", "qwen2.5:3b")
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+DEFAULT_GEMINI_FALLBACK_MODEL = os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.7-flash")
 
 
 MAX_TOOL_CALLS_PER_TURN = 6
@@ -162,7 +163,7 @@ STRICT RULES:
 _TOOL_GUIDE_LINES: Dict[str, str] = {
     "get_standard_garment_spec": "`get_standard_garment_spec(garment_category)`: Returns industry-standard baseline garment specs (fabric, GSM, seams, trims) for broad comparisons when the user doesn't specify every technical detail.",
     "estimate_garment_landed_cost": "`estimate_garment_landed_cost`: ML landed-cost & USITC tariff estimator with inline `data_sources` and 5-component breakdown. Automatically applies official USITC HTS Ch. 61/62 baseline duties when `tariff_shock_pct=0.0` (Made in USA = 0%). Do NOT invent extra tariff shocks unless asked to stress-test an increase.",
-    "analyze_cost_reduction_options": "`analyze_cost_reduction_options(focus)`: Runs 4 verified what-if simulations on the active garment from this conversation (simpler construction, higher volume, fewer trims, lower-labor region) and returns exact dollar savings.",
+    "analyze_cost_reduction_options": "`analyze_cost_reduction_options(focus, region, garment_category, order_volume_units)`: Runs 4 verified what-if simulations on the active garment (simpler construction, higher volume, fewer trims, lower-labor region) and returns exact dollar savings. ALWAYS pass `region` whenever the user asks about reducing cost in a specific region (e.g., `region='Made in USA'` or `'domestic_us'`).",
     "analyze_reshoring_breakeven_and_split": "`analyze_reshoring_breakeven_and_split(primary_region, secondary_region, primary_share_pct, tariff_shock_pct, garment_category, order_volume_units)`: Computes the exact additional tariff % where Made in USA breaks even with `primary_region` AND the blended unit & total order cost for a `primary_share_pct` / remainder split between `primary_region` and `secondary_region`. If the user asks about a breakeven for ONE region (e.g., Asia) AND a split between TWO other regions (e.g., Latin America and Made in USA), call it ONCE for each region pair so both exact numbers are computed.",
     "optimize_store_allocation": "`optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer (`northeast_apparel` or `sunbelt_athleisure`). Returns net margin, stockout rate, excess units, and the top 5 highest-risk stores & size shortages. ('25% shortage' -> supply_factor=0.75, '15% delay' -> 0.85, 'zero supply' -> 0.0.)",
     "get_agent_capabilities_and_model_card": "`get_agent_capabilities_and_model_card`: Live System & Model Card (public data sources, ML models, limitations, and guardrails).",
@@ -795,7 +796,7 @@ def _run_cost_reduction_levers(
     base_labor = float(bp["breakdown"]["cmt_labor_usd"])
     vol = int(base_args.get("order_volume_units") or 10000)
     base_reg = _normalize_region(base_args.get("construction_region")) or "near_shore_latam"
-    alt_reg = "near_shore_latam" if base_reg in ("tier1_asia", "tier2_asia") else "tier2_asia"
+    alt_reg = "near_shore_latam" if base_reg in ("tier1_asia", "tier2_asia", "domestic_us") else "tier2_asia"
 
     scenarios = [
         (
@@ -815,7 +816,7 @@ def _run_cost_reduction_levers(
             {
                 **base_args,
                 "construction_region": alt_reg,
-                "tariff_shock_pct": 10.0 if alt_reg == "near_shore_latam" else float(base_args.get("tariff_shock_pct") or 0.0),
+                "tariff_shock_pct": 0.0 if alt_reg == "near_shore_latam" else float(base_args.get("tariff_shock_pct") or 0.0),
             },
         ),
     ]
@@ -2058,16 +2059,47 @@ class ADKSupplyChainAgentRunner:
             }
 
         # --- TOOL 1B: COUNTERFACTUAL COST-REDUCTION LEVERS ---
-        def analyze_cost_reduction_options(focus: str = "labor") -> Dict[str, Any]:
+        def analyze_cost_reduction_options(
+            focus: str = "labor",
+            region: Optional[str] = None,
+            garment_category: Optional[str] = None,
+            order_volume_units: Optional[int] = None,
+        ) -> Dict[str, Any]:
             """Run 4 deterministic what-if ML simulations on the active garment from this conversation
             (simpler construction, larger batch, fewer trims, lower-labor region) to quantify exact dollar savings.
+            Pass `region` whenever the user names a target manufacturing region (e.g., 'Made in USA').
             """
             base_args = dict(bus.get("active_costing_args") or {})
             if not base_args:
-                return {
-                    "status": "missing_context",
-                    "message": "No active garment estimate found in this conversation yet. Ask for a garment cost estimate first.",
-                }
+                if garment_category or region:
+                    cat = _normalize_category(garment_category) or "fleece_hoodie"
+                    base_args = dict(CATEGORY_STANDARD_SPECS.get(cat, CATEGORY_STANDARD_SPECS["fleece_hoodie"]))
+                    base_args["order_volume_units"] = (
+                        int(order_volume_units)
+                        if order_volume_units is not None
+                        else (_extract_explicit_order_volume(str(bus.get("user_prompt") or "")) or 10000)
+                    )
+                else:
+                    return {
+                        "status": "missing_context",
+                        "message": "No active garment estimate found in this conversation yet. Ask for a garment cost estimate first.",
+                    }
+            if garment_category:
+                cat = _normalize_category(garment_category)
+                if cat in CATEGORY_STANDARD_SPECS and cat != base_args.get("garment_category"):
+                    vol_keep = int(order_volume_units) if order_volume_units is not None else int(base_args.get("order_volume_units") or 10000)
+                    reg_keep = base_args.get("construction_region")
+                    base_args = {**CATEGORY_STANDARD_SPECS[cat], "order_volume_units": vol_keep}
+                    if reg_keep:
+                        base_args["construction_region"] = reg_keep
+            if order_volume_units is not None:
+                base_args["order_volume_units"] = int(order_volume_units)
+            if region:
+                norm_reg = _normalize_region(region)
+                if norm_reg in REGIONS:
+                    base_args["construction_region"] = norm_reg
+                    if norm_reg == "domestic_us":
+                        base_args["tariff_shock_pct"] = 0.0
             payload = _run_cost_reduction_levers(orch, user, base_args, focus=focus)
             if "levers" not in payload:
                 return payload
@@ -2490,14 +2522,16 @@ class ADKSupplyChainAgentRunner:
         user_id: str,
         user_prompt: str,
         session_id: Optional[str] = None,
+        isolated_session: bool = False,
     ) -> Tuple[str, str]:
         sid = session_id or f"sess-{uuid.uuid4().hex[:10]}"
-        existing = await self.session_service.get_session(app_name=APP_NAME, user_id=user_id, session_id=sid)
+        svc = InMemorySessionService() if isolated_session else self.session_service
+        existing = await svc.get_session(app_name=APP_NAME, user_id=user_id, session_id=sid)
         if existing is None:
-            await self.session_service.create_session(
+            await svc.create_session(
                 app_name=APP_NAME, user_id=user_id, session_id=sid, state={}
             )
-        runner = Runner(app_name=APP_NAME, agent=agent, session_service=self.session_service)
+        runner = Runner(app_name=APP_NAME, agent=agent, session_service=svc)
         msg = types.Content(role="user", parts=[types.Part(text=user_prompt)])
 
         final_text = ""
@@ -2643,6 +2677,7 @@ class ADKSupplyChainAgentRunner:
                         user_id=user.user_id,
                         user_prompt=adk_prompt,
                         session_id=session_id,
+                        isolated_session=True,
                     )
                 )
             except Exception as exc:

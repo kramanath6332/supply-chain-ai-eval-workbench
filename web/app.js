@@ -304,10 +304,12 @@
 
       const dotWrap = $("#ollama-status");
       const infoEl = $("#server-backend-info");
+      const backupCount = Math.max(0, (h.fallback_chain || []).length - 1);
+      const backupSuffix = backupCount > 0 ? ` · ${backupCount} backup${backupCount > 1 ? "s" : ""} ready` : "";
       if (h.provider === "gemini" && h.gemini_configured) {
         const label = `Gemini live · ${h.model || "flash"}`;
         dotWrap.innerHTML = `<span class="dot live"></span><span class="status-text">${esc(label)}</span>`;
-        if (infoEl) infoEl.textContent = `Gemini (${h.model || "flash"})`;
+        if (infoEl) infoEl.textContent = `Gemini (${h.model || "flash"})${backupSuffix}`;
       } else if (h.ollama_connected) {
         const label = `Ollama live · ${h.model || "local"}`;
         dotWrap.innerHTML = `<span class="dot live"></span><span class="status-text">${esc(label)}</span>`;
@@ -646,8 +648,8 @@
             appendThinkingStep(stepsEl, data);
           } else if (ev === "error") {
             if (pulseEl) pulseEl.remove();
-            labelEl.textContent = "Run failed";
-            bodyEl.innerHTML = `<div class="error-box">${esc(data.error_code || "Error")} · Request ${esc(data.request_id || "")}</div>`;
+            labelEl.textContent = data.error_code === "RATE_LIMITED" ? "Busy · Retry shortly" : "Run failed";
+            bodyEl.innerHTML = `<div class="error-box">${esc(data.message || `${data.error_code || "Error"} · Request ${data.request_id || ""}`)}</div>`;
           } else if (ev === "result") {
             const dto = data;
             const pill = statusPillFromDto(dto);
