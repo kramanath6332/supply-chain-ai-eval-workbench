@@ -178,3 +178,107 @@ def test_strict_user_turn_dto_zero_wire_leaks_and_sqlite_pdf_export(isolated_sto
     assert r_pdf.headers["content-type"].startswith("application/pdf")
     assert r_pdf.content.startswith(b"%PDF-1.4\n")
     assert r_pdf.content.rstrip().endswith(b"%%EOF")
+
+
+def test_data_vault_hash_keys_idempotent_seeding_and_insert_only_history(tmp_path: Path):
+    from src.data_vault import dv_hash_key
+
+    store = WorkbenchStore(db_path=tmp_path / "dv_test.db", seed_vault=True)
+    try:
+        # 1. Deterministic SHA-256 hash keys (case/whitespace normalized)
+        assert dv_hash_key("demo-hd-01") == dv_hash_key("  DEMO-HD-01 ")
+        assert len(dv_hash_key("DEMO-HD-01")) == 64
+
+        # 2. Idempotent double seeding produces ZERO duplicate Satellite rows
+        snap1 = store.vault.get_vault_summary()
+        assert snap1["hubs"]["hub_sourcing_region"] == 4
+        assert snap1["hubs"]["hub_hts_code"] == 6
+        assert snap1["hubs"]["hub_retail_network"] == 2
+        assert snap1["hubs"]["hub_garment_style"] == 4
+        assert snap1["reference_tables"]["ref_macro_series"] == 5
+
+        store.vault.seed_reference_and_sample_vault()
+        snap2 = store.vault.get_vault_summary()
+        assert snap2["satellites"] == snap1["satellites"]
+
+        # 3. Insert-only Satellite versioning preserves history on attribute change
+        before_cnt = snap2["satellites"]["sat_garment_spec"]
+        store.vault.upsert_garment_style(
+            "DEMO-HD-01",
+            {
+                "garment_category": "fleece_hoodie",
+                "fabric_type": "recycled_poly_fleece",
+                "fabric_gsm": 360.0,  # updated GSM
+                "seam_complexity_score": 3.0,
+                "trim_count": 5,
+                "size_grade_span": "standard_xs_xl",
+                "has_lining": False,
+                "sustainability_cert": True,
+                "season_tag": "FALL26",
+            },
+            record_source="pytest_revision",
+        )
+        after_cnt = store.vault.get_vault_summary()["satellites"]["sat_garment_spec"]
+        assert after_cnt == before_cnt + 1
+
+        # Re-inserting identical attributes is a no-op (hash_diff unchanged)
+        store.vault.upsert_garment_style(
+            "DEMO-HD-01",
+            {
+                "garment_category": "fleece_hoodie",
+                "fabric_type": "recycled_poly_fleece",
+                "fabric_gsm": 360.0,
+                "seam_complexity_score": 3.0,
+                "trim_count": 5,
+                "size_grade_span": "standard_xs_xl",
+                "has_lining": False,
+                "sustainability_cert": True,
+                "season_tag": "FALL26",
+            },
+            record_source="pytest_revision",
+        )
+        assert store.vault.get_vault_summary()["satellites"]["sat_garment_spec"] == after_cnt
+
+        # Information Mart view surfaces latest version (360 GSM)
+        row = store._conn.execute(
+            "SELECT fabric_gsm, season_tag FROM mart_current_garment_specs WHERE style_id = 'DEMO-HD-01'"
+        ).fetchone()
+        assert row[0] == 360.0 and row[1] == "FALL26"
+    finally:
+        store.close()
+
+
+def test_data_vault_persists_api_v1_costing_and_allocation_and_admin_summary(isolated_store):
+    client = TestClient(server.app)
+    h_des = _auth_header(UserRole.DESIGNER, "des-dv")
+    h_plan = _auth_header(UserRole.INVENTORY_PLANNER, "plan-dv")
+    h_adm = _auth_header(UserRole.ADMIN, "adm-dv")
+
+    # Sample BOM costing persists into DV2.0 link + satellite
+    r_samp = client.get("/api/v1/costing/sample", headers=h_des)
+    assert r_samp.status_code == 200
+    assert len(r_samp.json()["rows"]) == 4
+
+    r_est = client.get("/api/v1/costing/estimates", headers=h_des)
+    assert r_est.status_code == 200
+    assert len(r_est.json()["estimates"]) >= 4
+
+    # Allocation optimization persists into DV2.0 link + satellite
+    r_lp = client.post(
+        "/api/v1/allocation/optimize",
+        json={"network_name": "northeast_apparel", "supply_factor": 0.75},
+        headers=h_plan,
+    )
+    assert r_lp.status_code == 200
+    assert str(r_lp.json().get("plan_bk", "")).startswith("ALLOC-northeast_apparel-")
+
+    # Admin DV2.0 summary locked to admin:audit
+    assert client.get("/api/v1/admin/data-vault/summary", headers=h_des).status_code == 403
+    r_sum = client.get("/api/v1/admin/data-vault/summary", headers=h_adm)
+    assert r_sum.status_code == 200
+    data = r_sum.json()
+    assert data["links"]["lnk_style_region_estimate"] >= 4
+    assert data["satellites"]["sat_cost_estimate_metrics"] >= 4
+    assert data["links"]["lnk_network_allocation"] >= 1
+    assert data["satellites"]["sat_allocation_metrics"] >= 1
+    assert "mart_current_cost_estimates" in data["information_mart_views"]

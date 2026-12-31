@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.data_vault import DataVaultRepository
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = ROOT / "data" / "workbench.db"
 
@@ -24,13 +26,16 @@ def _utc_now() -> str:
 
 
 class WorkbenchStore:
-    def __init__(self, db_path: Optional[Path] = None) -> None:
+    def __init__(self, db_path: Optional[Path] = None, seed_vault: bool = True) -> None:
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
+        self.vault = DataVaultRepository(self._conn, self._lock)
+        if seed_vault:
+            self.vault.seed_reference_and_sample_vault()
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -68,6 +73,25 @@ class WorkbenchStore:
                     resource TEXT NOT NULL,
                     status TEXT NOT NULL,
                     detail TEXT
+                );
+                CREATE TABLE IF NOT EXISTS eval_runs (
+                    run_id TEXT PRIMARY KEY,
+                    suite_version TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    pillar_scores_json TEXT NOT NULL,
+                    overall_pass_rate REAL NOT NULL,
+                    created_utc TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS eval_case_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    case_id TEXT NOT NULL,
+                    pillar TEXT NOT NULL,
+                    persona TEXT NOT NULL,
+                    passed INTEGER NOT NULL,
+                    metrics_json TEXT NOT NULL,
+                    FOREIGN KEY (run_id) REFERENCES eval_runs(run_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_utc);
                 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_events(timestamp_utc DESC);
@@ -236,6 +260,63 @@ class WorkbenchStore:
                 (safe_limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def record_eval_run(
+        self,
+        suite_version: str,
+        model_id: str,
+        provider: str,
+        pillar_scores: Dict[str, Any],
+        overall_pass_rate: float,
+        cases: List[Dict[str, Any]],
+        run_id: Optional[str] = None,
+    ) -> str:
+        rid = run_id or f"eval-{uuid.uuid4().hex[:12]}"
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO eval_runs(run_id, suite_version, model_id, provider, pillar_scores_json, overall_pass_rate, created_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (rid, suite_version, model_id, provider, json.dumps(pillar_scores), float(overall_pass_rate), _utc_now()),
+            )
+            for c in cases:
+                self._conn.execute(
+                    """
+                    INSERT INTO eval_case_results(run_id, case_id, pillar, persona, passed, metrics_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rid,
+                        str(c.get("case_id") or ""),
+                        str(c.get("pillar") or ""),
+                        str(c.get("persona") or ""),
+                        int(bool(c.get("passed", False))),
+                        json.dumps(c.get("metrics") or {}),
+                    ),
+                )
+            self._conn.commit()
+        return rid
+
+    def list_eval_runs(self, limit: int = 20) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(int(limit or 20), 100))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT run_id, suite_version, model_id, provider, pillar_scores_json, overall_pass_rate, created_utc FROM eval_runs ORDER BY created_utc DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+        return [
+            {
+                "run_id": r["run_id"],
+                "suite_version": r["suite_version"],
+                "model_id": r["model_id"],
+                "provider": r["provider"],
+                "pillar_scores": json.loads(r["pillar_scores_json"] or "{}"),
+                "overall_pass_rate": r["overall_pass_rate"],
+                "created_utc": r["created_utc"],
+            }
+            for r in rows
+        ]
 
     def close(self) -> None:
         with self._lock:

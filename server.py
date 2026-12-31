@@ -484,7 +484,12 @@ def api_download_template(filename: str) -> FileResponse:
     return FileResponse(path, media_type=ALLOWED_TEMPLATES[filename], filename=filename)
 
 
-def _score_bom_dataframe(up_df: pd.DataFrame) -> List[Dict[str, Any]]:
+def _score_bom_dataframe(
+    up_df: pd.DataFrame,
+    persist_vault: bool = False,
+    created_by: str = "system",
+    record_source: str = "api_v1_costing_batch",
+) -> List[Dict[str, Any]]:
     d_ctx = UserContext(user_id="web-csv-batch", role=UserRole.DESIGNER)
     rows: List[Dict[str, Any]] = []
     for idx, r in up_df.head(50).iterrows():
@@ -504,6 +509,27 @@ def _score_bom_dataframe(up_df: pd.DataFrame) -> List[Dict[str, Any]]:
         )
         resp = _orch.handle_costing_request(d_ctx, spec)
         rp = resp.raw_tool_payload or {}
+        if persist_vault and resp.status.value == "approved_for_human_review" and rp:
+            _store.vault.record_cost_estimate(
+                style_id=spec.style_id,
+                region_code=spec.construction_region or "unknown",
+                hts_code=str(rp.get("hts_code") or "6110.30.30"),
+                spec={
+                    "garment_category": spec.garment_category,
+                    "fabric_type": spec.fabric_type,
+                    "fabric_gsm": spec.fabric_gsm,
+                    "seam_complexity_score": spec.seam_complexity_score,
+                    "trim_count": spec.trim_count,
+                    "size_grade_span": spec.size_grade_span,
+                    "order_volume_units": spec.order_volume_units,
+                    "tariff_shock_pct": spec.tariff_shock_pct,
+                    "has_lining": spec.has_lining,
+                    "sustainability_cert": spec.sustainability_cert,
+                },
+                payload=rp,
+                created_by=created_by,
+                record_source=record_source,
+            )
         rows.append(
             {
                 "style_id": spec.style_id,
@@ -858,7 +884,12 @@ async def api_v1_costing_batch(
         up_df = pd.read_csv(io.BytesIO(raw))
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid CSV file.")
-    rows = _score_bom_dataframe(up_df)
+    rows = _score_bom_dataframe(
+        up_df,
+        persist_vault=True,
+        created_by=principal.user_id,
+        record_source="api_v1_costing_batch",
+    )
     _store.record_audit(
         request_id=getattr(request.state, "request_id", ""),
         user_id=principal.user_id,
@@ -878,7 +909,23 @@ def api_v1_costing_sample(
     path = TEMPLATES_DIR / "garment_bom_template.csv"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Sample BOM CSV not found.")
-    return {"rows": _score_bom_dataframe(pd.read_csv(path)), "source": "garment_bom_template.csv"}
+    return {
+        "rows": _score_bom_dataframe(
+            pd.read_csv(path),
+            persist_vault=True,
+            created_by=principal.user_id,
+            record_source="api_v1_costing_sample",
+        ),
+        "source": "garment_bom_template.csv",
+    }
+
+
+@app.get("/api/v1/costing/estimates")
+def api_v1_costing_estimates(
+    limit: int = 50,
+    principal: Principal = Depends(require_scope("costing:estimate")),
+) -> Dict[str, Any]:
+    return {"estimates": _store.vault.query_mart_current_cost_estimates(limit=limit)}
 
 
 @app.post("/api/v1/allocation/optimize")
@@ -898,6 +945,15 @@ def api_v1_allocation_optimize(
         scenario_id="V1-LP-01",
     )
     resp = _orch.handle_allocation_request(user=principal.to_user_context(), req=alloc_req)
+    plan_bk = None
+    if resp.status.value == "approved_for_human_review" and resp.raw_tool_payload:
+        plan_bk = _store.vault.record_allocation_plan(
+            network_id=req.network_name,
+            supply_factor=req.supply_factor,
+            payload=resp.raw_tool_payload,
+            created_by=principal.user_id,
+            record_source="api_v1_allocation_optimize",
+        )
     _store.record_audit(
         request_id=getattr(request.state, "request_id", ""),
         user_id=principal.user_id,
@@ -905,8 +961,14 @@ def api_v1_allocation_optimize(
         action="allocation_optimize",
         resource="/api/v1/allocation/optimize",
         status=resp.status.value,
+        detail=f"plan_bk={plan_bk or ''}",
     )
-    return {"status": resp.status.value, "payload": resp.raw_tool_payload, "summary": resp.narrative_summary}
+    return {
+        "status": resp.status.value,
+        "plan_bk": plan_bk,
+        "payload": resp.raw_tool_payload,
+        "summary": resp.narrative_summary,
+    }
 
 
 @app.get("/api/v1/templates/{filename}")
@@ -970,6 +1032,13 @@ def api_v1_admin_audit_log(
     principal: Principal = Depends(require_scope("admin:audit")),
 ) -> Dict[str, Any]:
     return {"events": _store.list_audit_events(limit=limit)}
+
+
+@app.get("/api/v1/admin/data-vault/summary")
+def api_v1_admin_data_vault_summary(
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, Any]:
+    return _store.vault.get_vault_summary()
 
 
 if __name__ == "__main__":
