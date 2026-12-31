@@ -1,6 +1,11 @@
 (() => {
+  const INVALID_TOKEN = "expired.invalid.token";
+
   const state = {
-    sessionId: `web-${Math.random().toString(16).slice(2, 10)}`,
+    v1SessionId: null,
+    userToken: null,
+    userRole: "designer",
+    adminToken: null,
     conversation: [],
     mode: "user",
     userMode: "advisor",
@@ -52,29 +57,117 @@
       inventory_planner: "Inventory Planner",
       sourcing_engineer: "Sourcing Engineer",
       read_only_viewer: "Read-Only Viewer",
+      admin: "Admin",
       unauthorized: "Unauthorized",
     };
     return map[role] || String(role || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
-  function statusPill(gov) {
-    const st = gov.final_status || "";
-    const hasOps = (gov.all_tool_payloads || []).length > 0;
-    const hasCard = Boolean(gov.system_card_payload);
-    if (st === "approved_for_human_review") {
-      if (!hasOps && !hasCard) return { cls: "ok", text: "Verified" };
-      if (!hasOps && hasCard) return { cls: "ok", text: "Verified · Overview" };
-      return { cls: "ok", text: "Verified · Ready for review" };
-    }
-    if (st.includes("denied")) {
-      return { cls: "bad", text: "Blocked · Access restricted" };
-    }
-    if (st.includes("rejected")) {
-      return { cls: "warn", text: "Verification failed · Please retry" };
-    }
-    return { cls: "warn", text: "Needs more details" };
+  function regionLabel(code) {
+    const map = {
+      tier1_asia: "Asia (Tier 1)",
+      tier2_asia: "South / SE Asia",
+      near_shore_latam: "Latin America",
+      domestic_us: "Made in USA",
+    };
+    return map[code] || code || "—";
   }
 
+  function statusPillFromDto(dto) {
+    const st = dto.status || "";
+    const text = dto.status_label || "Verified";
+    if (st === "approved_for_human_review") return { cls: "ok", text };
+    if (st.includes("denied")) return { cls: "bad", text };
+    if (st.includes("rejected")) return { cls: "warn", text };
+    return { cls: "warn", text };
+  }
+
+  function authHeaders(token) {
+    return { Authorization: `Bearer ${token || INVALID_TOKEN}` };
+  }
+
+  function tokenIsValidToggle() {
+    const el = $("#setting-token-valid");
+    return el ? el.checked : true;
+  }
+
+  async function mintDemoToken(role) {
+    const res = await fetch("/api/v1/auth/demo-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    if (!res.ok) {
+      throw new Error(`Token mint rejected (${res.status})`);
+    }
+    const data = await res.json();
+    return data.access_token;
+  }
+
+  async function ensureUserSession(roleOverride = null, forceNew = false) {
+    const role = roleOverride || $("#setting-role")?.value || state.userRole || "designer";
+    if (roleOverride && $("#setting-role")) {
+      $("#setting-role").value = roleOverride;
+    }
+    $("#active-role-chip").textContent = role;
+
+    if (!tokenIsValidToggle() || role === "unauthorized") {
+      state.userRole = role;
+      state.userToken = INVALID_TOKEN;
+      if (forceNew) state.v1SessionId = null;
+      return { token: INVALID_TOKEN, sessionId: state.v1SessionId || "unauthenticated", valid: false };
+    }
+
+    const needMint = forceNew || !state.userToken || state.userToken === INVALID_TOKEN || state.userRole !== role;
+    if (needMint) {
+      state.userToken = await mintDemoToken(role);
+      state.userRole = role;
+      state.v1SessionId = null;
+    }
+
+    if (!state.v1SessionId) {
+      const res = await fetch("/api/v1/sessions", {
+        method: "POST",
+        headers: authHeaders(state.userToken),
+      });
+      if (!res.ok) throw new Error(`Session create failed (${res.status})`);
+      const sess = await res.json();
+      state.v1SessionId = sess.session_id;
+    }
+
+    return { token: state.userToken, sessionId: state.v1SessionId, valid: true };
+  }
+
+  async function ensureAdminToken() {
+    if (!state.adminToken) {
+      state.adminToken = await mintDemoToken("admin");
+    }
+    return state.adminToken;
+  }
+
+  async function downloadTemplateFile(filename) {
+    try {
+      const sess = await ensureUserSession();
+      const token = sess.valid ? sess.token : await ensureAdminToken();
+      const res = await fetch(`/api/v1/templates/${encodeURIComponent(filename)}`, {
+        headers: authHeaders(token),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert(`Unable to download template: ${err.message}`);
+    }
+  }
+
+  // ---- Navigation ----
   function switchUserMode(umode) {
     state.userMode = umode;
     $$("[data-umode]").forEach((b) => b.classList.toggle("active", b.dataset.umode === umode));
@@ -85,7 +178,6 @@
     }
   }
 
-  // ---- Navigation (User = Agent only; Admin = Benchmarks, Templates & Traces) ----
   function switchMode(mode) {
     state.mode = mode === "admin" ? "admin" : "user";
     $$(".tab").forEach((b) => {
@@ -106,101 +198,69 @@
     $$(".admin-pane").forEach((p) => p.classList.toggle("active", p.id === `admin-${tab}`));
     if (tab === "benchmarks") loadBenchmarks();
     if (tab === "traces") loadTraces();
+    if (tab === "audit") loadAuditLog();
+    if (tab === "vault") loadDataVaultSummary();
   }
 
   $$(".tab").forEach((btn) => btn.addEventListener("click", () => switchMode(btn.dataset.mode)));
   $$("[data-umode]").forEach((btn) => btn.addEventListener("click", () => switchUserMode(btn.dataset.umode)));
   $$("[data-atab]").forEach((btn) => btn.addEventListener("click", () => switchAdminTab(btn.dataset.atab)));
+  $$("[data-template]").forEach((btn) =>
+    btn.addEventListener("click", () => downloadTemplateFile(btn.dataset.template))
+  );
 
   // ---- Settings Panel ----
   const settingsDrawer = $("#settings-drawer");
   $("#settings-toggle").addEventListener("click", () => settingsDrawer.classList.toggle("hidden"));
   $("#settings-close").addEventListener("click", () => settingsDrawer.classList.add("hidden"));
-  $("#setting-role").addEventListener("change", (e) => {
-    $("#active-role-chip").textContent = e.target.value;
-  });
-
-  function applyProviderFields() {
-    const prov = $("#setting-provider")?.value || "ollama";
-    const modelSel = $("#setting-model-select");
-    const modelInp = $("#setting-model-input");
-    const baseWrap = $("#field-base-url");
-    const keyWrap = $("#field-api-key");
-    const hasOllama = Boolean(state.health?.ollama_connected && (state.health?.ollama_models || []).length);
-
-    if (prov === "ollama") {
-      if (hasOllama) {
-        modelSel.classList.remove("hidden");
-        modelInp.classList.add("hidden");
-      } else {
-        modelSel.classList.add("hidden");
-        modelInp.classList.remove("hidden");
-        modelInp.value = state.health?.default_model || "qwen2.5:3b";
-      }
-      baseWrap.classList.add("hidden");
-      keyWrap.classList.add("hidden");
-    } else if (prov === "gemini") {
-      modelSel.classList.add("hidden");
-      modelInp.classList.remove("hidden");
-      if (!modelInp.value || modelInp.value.includes("qwen")) modelInp.value = "gemini-2.5-flash";
-      baseWrap.classList.add("hidden");
-      keyWrap.classList.remove("hidden");
-    } else {
-      modelSel.classList.add("hidden");
-      modelInp.classList.remove("hidden");
-      if (!modelInp.value || modelInp.value.includes("qwen") || modelInp.value.includes("gemini")) {
-        modelInp.value = "llama-3.3-70b-versatile";
-      }
-      baseWrap.classList.remove("hidden");
-      keyWrap.classList.remove("hidden");
+  $("#setting-role").addEventListener("change", async (e) => {
+    const newRole = e.target.value;
+    state.v1SessionId = null;
+    state.userToken = null;
+    state.userRole = newRole;
+    $("#active-role-chip").textContent = newRole;
+    try {
+      await ensureUserSession(newRole, true);
+    } catch {
+      // Handled gracefully when sending requests (e.g., unauthorized role)
     }
-  }
-  const provSel = $("#setting-provider");
-  if (provSel) provSel.addEventListener("change", applyProviderFields);
+  });
 
   async function initHealth() {
     try {
-      const res = await fetch("/api/health");
+      const res = await fetch("/api/v1/health");
       const h = await res.json();
       state.health = h;
 
       const roleSel = $("#setting-role");
-      roleSel.innerHTML = (h.roles || [])
-        .map((r) => `<option value="${esc(r)}">${esc(r)}</option>`)
+      const roles = Array.from(new Set([...(h.roles || []), "unauthorized"]));
+      roleSel.innerHTML = roles
+        .map((r) => `<option value="${esc(r)}">${esc(roleLabel(r))}</option>`)
         .join("");
       roleSel.value = "designer";
       $("#active-role-chip").textContent = "designer";
 
       const dotWrap = $("#ollama-status");
-      const modelSel = $("#setting-model-select");
-      if (h.ollama_connected && (h.ollama_models || []).length) {
-        dotWrap.innerHTML = `<span class="dot live"></span><span class="status-text">Ollama live</span>`;
-        modelSel.innerHTML = h.ollama_models
-          .map((m) => `<option value="${esc(m)}">${esc(m)}</option>`)
-          .join("");
-        const match = h.ollama_models.find((m) => m.includes(h.default_model)) || h.ollama_models[0];
-        modelSel.value = match;
+      const infoEl = $("#server-backend-info");
+      if (h.provider === "gemini" && h.gemini_configured) {
+        const label = `Gemini live · ${h.model || "flash"}`;
+        dotWrap.innerHTML = `<span class="dot live"></span><span class="status-text">${esc(label)}</span>`;
+        if (infoEl) infoEl.textContent = `Gemini (${h.model || "flash"})`;
+      } else if (h.ollama_connected) {
+        const label = `Ollama live · ${h.model || "local"}`;
+        dotWrap.innerHTML = `<span class="dot live"></span><span class="status-text">${esc(label)}</span>`;
+        if (infoEl) infoEl.textContent = `Local Ollama (${h.model || "local"})`;
       } else {
-        dotWrap.innerHTML = `<span class="dot offline"></span><span class="status-text">Ollama offline</span>`;
+        dotWrap.innerHTML = `<span class="dot offline"></span><span class="status-text">Backend offline</span>`;
+        if (infoEl) infoEl.textContent = `${h.provider || "unknown"} (offline)`;
       }
-      applyProviderFields();
+
+      await ensureUserSession("designer", true);
     } catch {
       $("#ollama-status").innerHTML = `<span class="dot offline"></span><span class="status-text">Offline</span>`;
+      const infoEl = $("#server-backend-info");
+      if (infoEl) infoEl.textContent = "Unavailable";
     }
-  }
-
-  function currentModelConfig() {
-    const useSel = !$("#setting-model-select").classList.contains("hidden");
-    const prov = $("#setting-provider")?.value || "ollama";
-    return {
-      role: $("#setting-role").value || "designer",
-      model: (useSel ? $("#setting-model-select").value : $("#setting-model-input").value) || "qwen2.5:3b",
-      base_url: prov === "openai" ? $("#setting-base-url").value.trim() || null : null,
-      api_key: prov !== "ollama" ? $("#setting-api-key").value.trim() || null : null,
-      token_valid: $("#setting-token-valid").checked,
-      compare_ab: $("#setting-compare-ab").checked,
-      web_search_enabled: $("#setting-web-search") ? $("#setting-web-search").checked : true,
-    };
   }
 
   // ---- Chat & Live Thinking Process ----
@@ -216,16 +276,6 @@
     stepsEl.appendChild(row);
   }
 
-  function regionLabel(code) {
-    const map = {
-      tier1_asia: "Asia (Tier 1)",
-      tier2_asia: "South / SE Asia",
-      near_shore_latam: "Latin America",
-      domestic_us: "Made in USA",
-    };
-    return map[code] || code || "—";
-  }
-
   function updateExportButtons() {
     const hasTurns = state.conversation.length > 0;
     const copyBtn = $("#copy-chat-btn");
@@ -234,71 +284,172 @@
     if (pdfBtn) pdfBtn.disabled = !hasTurns;
   }
 
-  function extractTurnExportData(prompt, gov, pillText) {
-    let table_headers = [];
-    let table_rows = [];
-    const allPayloads = gov.all_tool_payloads || [];
-    const leverRun = allPayloads.find((r) => r.tool === "analyze_cost_reduction_options" && r.payload?.levers);
-    const costingRuns = allPayloads.filter((r) => r.tool === "estimate_garment_landed_cost" && r.payload);
-    const p = gov.orchestrator_response?.raw_tool_payload;
+  function renderVisualFromDto(dto) {
+    const vd = dto.visual_data;
+    if (!vd) return "";
 
-    if (leverRun) {
-      table_headers = ["Lever", "New Labor", "New Landed", "Saves / Unit", "Total Savings"];
-      table_rows = (leverRun.payload.levers || []).map((lv) => [
-        lv.lever_name,
-        `$${Number(lv.new_labor_usd).toFixed(2)}`,
-        `$${Number(lv.new_landed_usd).toFixed(2)}`,
-        `$${Number(lv.landed_savings_usd).toFixed(2)}`,
-        `$${Number(lv.total_order_savings_usd).toLocaleString()}`,
-      ]);
-    } else if (costingRuns.length >= 2) {
-      table_headers = ["Region", "Landed / Unit", "80% Range", "Eff. Duty", "HTS"];
-      table_rows = costingRuns.map((r) => [
-        regionLabel(r.args?.construction_region),
-        `$${Number(r.payload.point_estimate_usd).toFixed(2)}`,
-        `$${Number(r.payload.lower_bound_p10_usd).toFixed(2)}-$${Number(r.payload.upper_bound_p90_usd).toFixed(2)}`,
-        `${r.payload.effective_tariff_pct}%`,
-        String(r.payload.hts_code || ""),
-      ]);
-    } else if (gov.tool_selected_by_llm === "optimize_store_allocation" && p) {
-      table_headers = ["Metric", "Value"];
-      table_rows = [
-        ["Allocated / Supply", `${p.total_allocated_units} / ${p.total_available_supply} units`],
-        ["Forecast WAPE", `${Number(p.forecast_wape_pct).toFixed(1)}%`],
-        ["Stockout Rate", `${Number(p.optimized_stockout_rate_pct).toFixed(1)}% (vs ${Number(p.baseline_stockout_rate_pct).toFixed(1)}% static)`],
-        ["Excess Units", `${p.optimized_excess_units} (vs ${p.baseline_excess_units} static)`],
-        ["Net Margin", `$${Number(p.optimized_net_margin_usd).toLocaleString()} (+${Number(p.margin_improvement_pct).toFixed(2)}%)`],
-      ];
+    if (vd.kind === "cost_reduction_levers" && vd.rows?.length) {
+      const rows = vd.rows
+        .map(
+          (r, idx) => `
+          <tr class="${idx === 0 ? "highlight" : ""}">
+            <td>${esc(r[0])}${idx === 0 ? " (Top)" : ""}</td>
+            <td class="mono">${esc(r[1])}</td>
+            <td class="mono">${esc(r[2])}</td>
+            <td class="mono">${esc(r[3])}</td>
+            <td class="mono">${esc(r[4])}</td>
+          </tr>`
+        )
+        .join("");
+      return `
+        <div class="muted" style="font-size:12px">Baseline (${esc(vd.baseline_region)}): $${Number(vd.baseline_landed_usd || 0).toFixed(2)} landed · $${Number(vd.baseline_labor_usd || 0).toFixed(2)} labor · ${Number(vd.order_volume_units || 0).toLocaleString()} units</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>${(vd.headers || []).map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
     }
 
-    const sources = [];
-    const ws = gov.web_search_payload;
-    if (ws) {
-      for (const h of ws.usitc_hts_matches || []) {
-        sources.push({ label: `USITC ${h.htsno || "HTS"}${h.general ? " (" + h.general + ")" : ""}`, url: h.url || "https://hts.usitc.gov/" });
-      }
-      for (const w of ws.web_results || []) {
-        if (w.url) sources.push({ label: w.title || w.url, url: w.url });
-      }
+    if (vd.kind === "reshoring_breakeven_split" && vd.rows?.length) {
+      const beLine =
+        vd.breakeven_additional_tariff_pct != null
+          ? `Made-in-USA breakeven: +${vd.breakeven_additional_tariff_pct}% additional tariff (total eff. duty ${vd.breakeven_total_effective_tariff_pct}%)`
+          : `Made-in-USA reference: $${Number(vd.domestic_us_unit_cost_usd || 0).toFixed(2)}/unit`;
+      const rows = vd.rows
+        .map(
+          (r, idx) => `
+          <tr class="${idx === 1 ? "highlight" : ""}">
+            <td>${esc(r[0])}</td>
+            <td class="mono">${esc(r[1])}</td>
+            <td class="mono">${esc(r[2])}</td>
+            <td class="mono">${esc(r[3])}</td>
+          </tr>`
+        )
+        .join("");
+      return `
+        <div class="muted" style="font-size:12px">${esc(beLine)}</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>${(vd.headers || []).map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
     }
 
-    return {
-      timestamp: new Date().toLocaleString(),
-      role: roleLabel(gov.user_role),
-      status_label: pillText,
-      prompt,
-      answer: gov.final_answer || "",
-      table_headers,
-      table_rows,
-      sources,
-    };
+    if (vd.kind === "cost_comparison" && vd.rows?.length) {
+      const priceIdx = (vd.headers || []).indexOf("Landed / Unit");
+      const vals = vd.rows.map((r) => parseFloat(String(r[priceIdx >= 0 ? priceIdx : 1]).replace(/[$,]/g, "")));
+      const minCost = Math.min(...vals.filter((n) => !Number.isNaN(n)));
+      const rows = vd.rows
+        .map((r, i) => {
+          const isBest = vals[i] === minCost;
+          return `<tr class="${isBest ? "highlight" : ""}">${r
+            .map((cell, cIdx) => {
+              const cls = cIdx >= 2 ? "mono" : "";
+              const suffix = cIdx === 0 && isBest ? " (Lowest)" : "";
+              return `<td class="${cls}">${esc(cell)}${suffix}</td>`;
+            })
+            .join("")}</tr>`;
+        })
+        .join("");
+      return `
+        <div class="table-wrap">
+          <table>
+            <thead><tr>${(vd.headers || []).map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    }
+
+    if (vd.kind === "single_costing") {
+      const deltaUs = Number(vd.point_estimate_usd || 0) - Number(vd.domestic_us_comparison_usd || 0);
+      return `
+        <div class="kpi-row kpi-3">
+          <div class="kpi-card"><div class="kpi-label">Landed Cost</div><div class="kpi-val">$${Number(vd.point_estimate_usd || 0).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">${esc(vd.region || "")}</div></div>
+          <div class="kpi-card"><div class="kpi-label">80% Range</div><div class="kpi-val">$${Number(vd.lower_bound_p10_usd || 0).toFixed(2)}–$${Number(vd.upper_bound_p90_usd || 0).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">HTS ${esc(vd.hts_code || "")}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Made-in-USA</div><div class="kpi-val">$${Number(vd.domestic_us_comparison_usd || 0).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">${deltaUs >= 0 ? "+" : ""}${deltaUs.toFixed(2)} vs selected</div></div>
+        </div>`;
+    }
+
+    if (vd.kind === "allocation_summary") {
+      const stockDelta = Number(vd.optimized_stockout_rate_pct || 0) - Number(vd.baseline_stockout_rate_pct || 0);
+      const excDelta = Number(vd.optimized_excess_units || 0) - Number(vd.baseline_excess_units || 0);
+      const riskRows = (vd.top_at_risk_stores || [])
+        .map(
+          (s) => `<tr><td class="mono">${esc(s.store_id)}</td><td>${esc(s.worst_size || "—")}</td><td class="mono">${esc(s.allocated_units)}</td><td class="mono">${esc(s.unmet_demand_units)}</td><td class="mono">${esc(s.fill_rate_pct)}%</td></tr>`
+        )
+        .join("");
+      const riskTable = riskRows
+        ? `<div class="muted" style="font-size:12px;margin-top:6px">Top at-risk stores</div>
+           <div class="table-wrap"><table><thead><tr><th>Store</th><th>Tightest Size</th><th>Allocated</th><th>Est. Shortfall</th><th>Fill Rate</th></tr></thead><tbody>${riskRows}</tbody></table></div>`
+        : "";
+      return `
+        <div class="kpi-row kpi-4">
+          <div class="kpi-card"><div class="kpi-label">Forecast WAPE</div><div class="kpi-val">${Number(vd.forecast_wape_pct || 0).toFixed(1)}%</div></div>
+          <div class="kpi-card"><div class="kpi-label">Stockout Rate</div><div class="kpi-val">${Number(vd.optimized_stockout_rate_pct || 0).toFixed(1)}%</div><div class="kpi-sub">${stockDelta.toFixed(1)} pts vs static</div></div>
+          <div class="kpi-card"><div class="kpi-label">Excess Units</div><div class="kpi-val">${esc(vd.optimized_excess_units)}</div><div class="kpi-sub">${excDelta >= 0 ? "+" : ""}${excDelta} vs static</div></div>
+          <div class="kpi-card"><div class="kpi-label">Net Margin</div><div class="kpi-val">$${Number(vd.optimized_net_margin_usd || 0).toLocaleString()}</div><div class="kpi-sub">+${Number(vd.margin_improvement_pct || 0).toFixed(2)}%</div></div>
+        </div>${riskTable}`;
+    }
+
+    return "";
+  }
+
+  function renderDetailsFromDto(dto) {
+    const vd = dto.visual_data;
+    if (!vd) return "";
+    const parts = [];
+
+    if (vd.kind === "capabilities_overview") {
+      parts.push(`
+        <div class="ab-grid">
+          <div class="ab-col"><div class="ab-label">Capabilities</div>${(vd.capabilities || []).map((x) => `<div style="font-size:12px;margin-bottom:4px">• ${esc(x)}</div>`).join("")}</div>
+          <div class="ab-col"><div class="ab-label">Refusals &amp; Guardrails</div>${(vd.guardrails || []).map((x) => `<div style="font-size:12px;margin-bottom:4px">• ${esc(x)}</div>`).join("")}</div>
+        </div>`);
+    } else if (vd.kind === "single_costing" && vd.breakdown?.length) {
+      const maxV = Math.max(...vd.breakdown.map((x) => Number(x[1] || 0)), 1);
+      parts.push(
+        vd.breakdown
+          .map(
+            ([label, val]) => `
+            <div class="bar-row">
+              <span>${esc(label)}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${(Number(val) / maxV) * 100}%"></div></div>
+              <span class="mono">$${Number(val).toFixed(2)}</span>
+            </div>`
+          )
+          .join("")
+      );
+    } else if (vd.kind === "allocation_summary" && vd.allocations_preview?.length) {
+      const rows = vd.allocations_preview
+        .map(
+          (a) => `<tr><td class="mono">${esc(a[0])}</td><td>${esc(a[1])}</td><td>${esc(a[2])}</td><td>${esc(a[3])}</td><td><strong>${esc(a[4])}</strong></td></tr>`
+        )
+        .join("");
+      parts.push(`<div class="table-wrap"><table><thead><tr><th>Store</th><th>Size</th><th>Predicted</th><th>Static</th><th>LP</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    }
+
+    if (!parts.length) return "";
+    return `<details class="details-box"><summary>Show data &amp; breakdown</summary><div class="details-inner">${parts.join("")}</div></details>`;
+  }
+
+  function renderSourcesFromDto(dto) {
+    const sources = dto.sources || [];
+    if (!sources.length) return "";
+    const links = sources
+      .filter((s) => s.url && /^https?:\/\//i.test(s.url))
+      .map((s) => `<a class="source-chip" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label || s.url)}</a>`)
+      .join("");
+    if (!links) return "";
+    return `<div class="source-links"><span class="source-label">Sources:</span>${links}</div>`;
   }
 
   function buildConversationMarkdown() {
     const lines = [
       "# Supply-Chain AI Workbench — Verified Decision Report",
       "",
-      `- **Session:** \`${state.sessionId}\``,
+      `- **Session:** \`${state.v1SessionId || "session"}\``,
       `- **Generated:** ${new Date().toISOString()}`,
       `- **Data Provenance:** U.S. Census MRTS, BLS PPI/OEWS, USITC HTS Ch. 61/62, UCI #597 (MIT, non-proprietary)`,
       "",
@@ -317,166 +468,18 @@
       if (t.table_headers?.length && t.table_rows?.length) {
         lines.push(`| ${t.table_headers.join(" | ")} |`);
         lines.push(`| ${t.table_headers.map(() => "---").join(" | ")} |`);
-        for (const r of t.table_rows) {
-          lines.push(`| ${r.join(" | ")} |`);
-        }
+        for (const r of t.table_rows) lines.push(`| ${r.join(" | ")} |`);
         lines.push("");
       }
       if (t.sources?.length) {
         lines.push("**Cited Sources:**");
-        for (const s of t.sources) {
-          lines.push(`- [${s.label}](${s.url})`);
-        }
+        for (const s of t.sources) lines.push(`- [${s.label}](${s.url})`);
         lines.push("");
       }
       lines.push("---");
       lines.push("");
     });
     return lines.join("\n");
-  }
-
-  function renderCostOrAllocVisual(gov) {
-    const allPayloads = gov.all_tool_payloads || [];
-    const leverRun = allPayloads.find((r) => r.tool === "analyze_cost_reduction_options" && r.payload?.levers);
-    if (leverRun) {
-      const lp = leverRun.payload;
-      const rows = (lp.levers || [])
-        .map(
-          (lv, idx) => `
-          <tr class="${idx === 0 ? "highlight" : ""}">
-            <td>${esc(lv.lever_name)}${idx === 0 ? " (Top)" : ""}</td>
-            <td class="mono">$${Number(lv.new_labor_usd).toFixed(2)}</td>
-            <td class="mono">$${Number(lv.new_landed_usd).toFixed(2)}</td>
-            <td class="mono">$${Number(lv.landed_savings_usd).toFixed(2)}</td>
-            <td class="mono">$${Number(lv.total_order_savings_usd).toLocaleString()}</td>
-          </tr>`
-        )
-        .join("");
-      return `
-        <div class="muted" style="font-size:12px">Baseline (${esc(regionLabel(lp.baseline_region))}): $${Number(lp.baseline_landed_usd).toFixed(2)} landed · $${Number(lp.baseline_labor_usd).toFixed(2)} labor · ${Number(lp.order_volume_units || 0).toLocaleString()} units</div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Action Lever</th><th>New Labor</th><th>New Landed</th><th>Saves / Unit</th><th>Total Savings</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>`;
-    }
-
-    const costingRuns = allPayloads.filter((r) => r.tool === "estimate_garment_landed_cost" && r.payload);
-
-    if (costingRuns.length >= 2) {
-      const minCost = Math.min(...costingRuns.map((r) => Number(r.payload.point_estimate_usd)));
-      const rows = costingRuns
-        .map((r) => {
-          const p = r.payload;
-          const isBest = Number(p.point_estimate_usd) === minCost;
-          return `
-            <tr class="${isBest ? "highlight" : ""}">
-              <td>${esc(regionLabel(r.args?.construction_region))}${isBest ? " (Lowest)" : ""}</td>
-              <td>+${Number(r.args?.tariff_shock_pct || 0).toFixed(0)}%</td>
-              <td class="mono">$${Number(p.point_estimate_usd).toFixed(2)}</td>
-              <td class="mono">$${Number(p.lower_bound_p10_usd).toFixed(2)}–$${Number(p.upper_bound_p90_usd).toFixed(2)}</td>
-              <td>${esc(p.effective_tariff_pct)}%</td>
-              <td class="mono">${esc(p.hts_code)}</td>
-            </tr>`;
-        })
-        .join("");
-      return `
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Region</th><th>Tariff Shock</th><th>Landed / Unit</th><th>80% Range</th><th>Eff. Duty</th><th>HTS</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>`;
-    }
-
-    const p = gov.orchestrator_response?.raw_tool_payload;
-    if (!p) return "";
-
-    if (gov.tool_selected_by_llm === "estimate_garment_landed_cost") {
-      const deltaUs = Number(p.point_estimate_usd) - Number(p.domestic_us_comparison_usd);
-      return `
-        <div class="kpi-row kpi-3">
-          <div class="kpi-card"><div class="kpi-label">Landed Cost</div><div class="kpi-val">$${Number(p.point_estimate_usd).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">per unit</div></div>
-          <div class="kpi-card"><div class="kpi-label">80% Range</div><div class="kpi-val">$${Number(p.lower_bound_p10_usd).toFixed(2)}–$${Number(p.upper_bound_p90_usd).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">HTS ${esc(p.hts_code)}</div></div>
-          <div class="kpi-card"><div class="kpi-label">Made-in-USA</div><div class="kpi-val">$${Number(p.domestic_us_comparison_usd).toFixed(2)}</div><div class="kpi-sub" style="color:var(--ink-muted)">${deltaUs >= 0 ? "+" : ""}${deltaUs.toFixed(2)} vs selected</div></div>
-        </div>`;
-    }
-
-    if (gov.tool_selected_by_llm === "optimize_store_allocation") {
-      const stockDelta = Number(p.optimized_stockout_rate_pct) - Number(p.baseline_stockout_rate_pct);
-      const excDelta = Number(p.optimized_excess_units) - Number(p.baseline_excess_units);
-      return `
-        <div class="kpi-row kpi-4">
-          <div class="kpi-card"><div class="kpi-label">Forecast WAPE</div><div class="kpi-val">${Number(p.forecast_wape_pct).toFixed(1)}%</div></div>
-          <div class="kpi-card"><div class="kpi-label">Stockout Rate</div><div class="kpi-val">${Number(p.optimized_stockout_rate_pct).toFixed(1)}%</div><div class="kpi-sub">${stockDelta.toFixed(1)} pts vs static</div></div>
-          <div class="kpi-card"><div class="kpi-label">Excess Units</div><div class="kpi-val">${esc(p.optimized_excess_units)}</div><div class="kpi-sub">${excDelta >= 0 ? "+" : ""}${excDelta} vs static</div></div>
-          <div class="kpi-card"><div class="kpi-label">Net Margin</div><div class="kpi-val">$${Number(p.optimized_net_margin_usd).toLocaleString()}</div><div class="kpi-sub">+${Number(p.margin_improvement_pct).toFixed(2)}%</div></div>
-        </div>`;
-    }
-    return "";
-  }
-
-  function renderSecondaryDetails(gov) {
-    const parts = [];
-    const p = gov.orchestrator_response?.raw_tool_payload;
-    if (gov.system_card_payload) {
-      const sc = gov.system_card_payload;
-      parts.push(`
-        <div class="ab-grid">
-          <div class="ab-col"><div class="ab-label">Capabilities</div>${(sc.what_i_can_do || []).map((x) => `<div style="font-size:12px;margin-bottom:4px">• ${esc(x)}</div>`).join("")}</div>
-          <div class="ab-col"><div class="ab-label">Refusals &amp; Guardrails</div>${(sc.what_i_refuse_to_do || []).map((x) => `<div style="font-size:12px;margin-bottom:4px">• ${esc(x)}</div>`).join("")}</div>
-        </div>`);
-    } else if (gov.tool_selected_by_llm === "estimate_garment_landed_cost" && p?.breakdown) {
-      const bd = p.breakdown;
-      const items = [
-        ["Material", bd.material_usd],
-        ["Labor", bd.cmt_labor_usd],
-        ["Trims", bd.trim_hardware_usd],
-        ["Freight", bd.freight_usd],
-        ["Tariff", bd.hts_tariff_usd],
-      ];
-      const maxV = Math.max(...items.map((x) => Number(x[1] || 0)), 1);
-      parts.push(
-        items
-          .map(
-            ([label, val]) => `
-            <div class="bar-row">
-              <span>${esc(label)}</span>
-              <div class="bar-track"><div class="bar-fill" style="width:${(Number(val) / maxV) * 100}%"></div></div>
-              <span class="mono">$${Number(val).toFixed(2)}</span>
-            </div>`
-          )
-          .join("")
-      );
-    } else if (gov.tool_selected_by_llm === "optimize_store_allocation" && p?.allocations) {
-      const rows = p.allocations
-        .slice(0, 14)
-        .map(
-          (a) => `<tr><td class="mono">${esc(a.store_id)}</td><td>${esc(a.size)}</td><td>${esc(a.predicted_demand_units)}</td><td>${esc(a.baseline_static_units)}</td><td><strong>${esc(a.optimized_lp_units)}</strong></td></tr>`
-        )
-        .join("");
-      parts.push(`<div class="table-wrap"><table><thead><tr><th>Store</th><th>Size</th><th>Predicted</th><th>Static</th><th>LP</th></tr></thead><tbody>${rows}</tbody></table></div>`);
-    }
-
-    if (!parts.length) return "";
-    return `<details class="details-box"><summary>Show data &amp; breakdown</summary><div class="details-inner">${parts.join("")}</div></details>`;
-  }
-
-  function renderWebSources(gov) {
-    const ws = gov.web_search_payload;
-    if (!ws) return "";
-    const links = [];
-    for (const h of ws.usitc_hts_matches || []) {
-      links.push(`<a class="source-chip" href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">USITC ${esc(h.htsno || "HTS")}${h.general ? " · " + esc(h.general) : ""}</a>`);
-    }
-    for (const w of ws.web_results || []) {
-      if (w.url && /^https?:\/\//i.test(w.url)) {
-        links.push(`<a class="source-chip" href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title || w.url)}</a>`);
-      }
-    }
-    if (!links.length) return "";
-    return `<div class="source-links"><span class="source-label">Sources:</span>${links.join("")}</div>`;
   }
 
   async function sendPrompt(promptText, roleOverride = null) {
@@ -487,13 +490,6 @@
 
     const empty = $("#empty-state");
     if (empty) empty.remove();
-
-    const cfg = currentModelConfig();
-    if (roleOverride) {
-      cfg.role = roleOverride;
-      $("#setting-role").value = roleOverride;
-      $("#active-role-chip").textContent = roleOverride;
-    }
 
     const thread = $("#chat-thread");
 
@@ -532,21 +528,38 @@
     }, 100);
 
     try {
-      const resp = await fetch("/api/chat/stream", {
+      const sess = await ensureUserSession(roleOverride);
+      const webSearchEnabled = $("#setting-web-search") ? $("#setting-web-search").checked : true;
+      const resp = await fetch(`/api/v1/sessions/${encodeURIComponent(sess.sessionId)}/turns`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(sess.token),
+        },
         body: JSON.stringify({
           prompt: clean,
-          role: cfg.role,
-          session_id: state.sessionId,
-          token_valid: cfg.token_valid,
-          model: cfg.model,
-          base_url: cfg.base_url,
-          api_key: cfg.api_key,
-          compare_ab: cfg.compare_ab,
-          web_search_enabled: cfg.web_search_enabled,
+          web_search_enabled: webSearchEnabled,
         }),
       });
+
+      if (resp.status === 401 || resp.status === 403) {
+        if (pulseEl) pulseEl.remove();
+        labelEl.textContent = "Access blocked";
+        timerEl.textContent = "";
+        detailsEl.removeAttribute("open");
+        const reason =
+          resp.status === 401
+            ? "Your session token is missing, invalid, or expired. Re-enable a valid session token in Settings or choose an authorized role."
+            : "Your current role does not have permission to access this session.";
+        bodyEl.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <span class="pill bad">Blocked · Access restricted</span>
+            <div class="answer-text">${esc(reason)}</div>
+            <div class="msg-footer"><span>HTTP ${resp.status} · Role: ${esc(roleLabel(state.userRole))}</span></div>
+          </div>`;
+        return;
+      }
+
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
       const reader = resp.body.getReader();
@@ -570,38 +583,41 @@
           if (ev === "step") {
             appendThinkingStep(stepsEl, data);
           } else if (ev === "error") {
-            bodyEl.innerHTML = `<div class="error-box">${esc(data.error_type || "Error")}: ${esc(data.message)}</div>`;
-          } else if (ev === "result") {
-            const gov = data.gov;
-            const ung = data.ung;
-            const pill = statusPill(gov);
-            const sec = (gov.total_latency_ms / 1000).toFixed(1);
             if (pulseEl) pulseEl.remove();
-            labelEl.textContent = `Worked for ${sec}s · ${gov.validator_failures?.length ? "Flagged" : "Verified"}`;
+            labelEl.textContent = "Run failed";
+            bodyEl.innerHTML = `<div class="error-box">${esc(data.error_code || "Error")} · Request ${esc(data.request_id || "")}</div>`;
+          } else if (ev === "result") {
+            const dto = data;
+            const pill = statusPillFromDto(dto);
+            const sec = (Number(dto.latency_ms || 0) / 1000).toFixed(1);
+            if (pulseEl) pulseEl.remove();
+            labelEl.textContent = `Worked for ${sec}s · ${dto.status === "approved_for_human_review" ? "Verified" : "Flagged"}`;
             timerEl.textContent = "";
             detailsEl.removeAttribute("open");
-
-            const answerHtml = ung
-              ? `
-                <div class="ab-grid">
-                  <div class="ab-col"><div class="ab-label">Baseline (Unguarded)</div><div class="answer-text">${esc(ung.final_answer)}</div></div>
-                  <div class="ab-col"><div class="ab-label">Verified</div><div class="answer-text">${esc(gov.final_answer)}</div></div>
-                </div>`
-              : `<div class="answer-text">${esc(gov.final_answer)}</div>`;
 
             bodyEl.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:12px;">
                 <span class="pill ${pill.cls}">${esc(pill.text)}</span>
-                ${answerHtml}
-                ${renderWebSources(gov)}
-                ${renderCostOrAllocVisual(gov)}
-                ${renderSecondaryDetails(gov)}
+                <div class="answer-text">${esc(dto.answer || "")}</div>
+                ${renderSourcesFromDto(dto)}
+                ${renderVisualFromDto(dto)}
+                ${renderDetailsFromDto(dto)}
                 <div class="msg-footer">
-                  <span>Role: ${esc(roleLabel(gov.user_role))}</span>
+                  <span>Role: ${esc(dto.role_label || roleLabel(state.userRole))}</span>
                 </div>
               </div>
             `;
-            state.conversation.push(extractTurnExportData(clean, gov, pill.text));
+            const vd = dto.visual_data || {};
+            state.conversation.push({
+              timestamp: new Date().toLocaleString(),
+              role: dto.role_label || roleLabel(state.userRole),
+              status_label: pill.text,
+              prompt: clean,
+              answer: dto.answer || "",
+              table_headers: vd.headers || [],
+              table_rows: vd.rows || [],
+              sources: dto.sources || [],
+            });
             updateExportButtons();
           }
         }
@@ -646,10 +662,15 @@
   }
   bindStarterCards();
 
-  $("#clear-chat-btn").addEventListener("click", () => {
-    state.sessionId = `web-${Math.random().toString(16).slice(2, 10)}`;
+  $("#clear-chat-btn").addEventListener("click", async () => {
+    state.v1SessionId = null;
     state.conversation = [];
     updateExportButtons();
+    try {
+      await ensureUserSession(null, true);
+    } catch {
+      // handled gracefully on next turn
+    }
     const thread = $("#chat-thread");
     thread.innerHTML = `
       <div id="empty-state" class="empty-state">
@@ -693,19 +714,15 @@
   const exportPdfBtn = $("#export-pdf-btn");
   if (exportPdfBtn) {
     exportPdfBtn.addEventListener("click", async () => {
-      if (!state.conversation.length) return;
+      if (!state.conversation.length || !state.v1SessionId) return;
       const prev = exportPdfBtn.textContent;
       exportPdfBtn.textContent = "Exporting...";
       exportPdfBtn.disabled = true;
       try {
-        const res = await fetch("/api/export/pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: state.sessionId,
-            title: "Supply-Chain AI Workbench — Verified Decision Report",
-            turns: state.conversation,
-          }),
+        const sess = await ensureUserSession();
+        const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sess.sessionId)}/export.pdf`, {
+          method: "GET",
+          headers: authHeaders(sess.token),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
@@ -730,6 +747,21 @@
   }
 
   // ---- User Workbench: Batch BOM Costing & Port Disruption LP ----
+  function renderRoleNotice(container, message, targetRole, targetLabel, retryFn) {
+    container.innerHTML = `
+      <div class="error-box notice-row">
+        <span>${esc(message)}</span>
+        <button class="btn-ghost" type="button" data-switch-role="${esc(targetRole)}">Switch to ${esc(targetLabel)}</button>
+      </div>`;
+    const btn = $("[data-switch-role]", container);
+    if (btn) {
+      btn.addEventListener("click", async () => {
+        await ensureUserSession(targetRole, true);
+        if (typeof retryFn === "function") retryFn();
+      });
+    }
+  }
+
   function renderBatchTable(container, rows) {
     if (!rows || !rows.length) {
       container.innerHTML = `<div class="muted">No styles scored.</div>`;
@@ -743,16 +775,31 @@
     container.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Style</th><th>Region</th><th>Landed / Unit</th><th>80% Range</th><th>Eff. Duty</th><th>Made in USA</th></tr></thead><tbody>${htmlRows}</tbody></table></div>`;
   }
 
-  const userBatchSampleBtn = $("#user-batch-sample-btn");
-  if (userBatchSampleBtn) {
-    userBatchSampleBtn.addEventListener("click", async () => {
-      const out = $("#user-batch-results");
-      out.innerHTML = `<div class="muted">Scoring sample BOM (4 styles)...</div>`;
-      const r = await fetch("/api/batch-score-sample");
+  async function runSampleBatch() {
+    const out = $("#user-batch-results");
+    out.innerHTML = `<div class="muted">Scoring sample BOM (4 styles)...</div>`;
+    try {
+      const sess = await ensureUserSession();
+      const r = await fetch("/api/v1/costing/sample", { headers: authHeaders(sess.token) });
+      if (r.status === 403 || r.status === 401) {
+        renderRoleNotice(
+          out,
+          `Batch BOM Costing requires Designer or Sourcing Engineer access (current role: ${roleLabel(state.userRole)}).`,
+          "designer",
+          "Designer",
+          runSampleBatch
+        );
+        return;
+      }
       const d = await r.json();
       renderBatchTable(out, d.rows || []);
-    });
+    } catch (err) {
+      out.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+    }
   }
+
+  const userBatchSampleBtn = $("#user-batch-sample-btn");
+  if (userBatchSampleBtn) userBatchSampleBtn.addEventListener("click", runSampleBatch);
 
   const userBatchCsvInput = $("#user-batch-csv-input");
   if (userBatchCsvInput) {
@@ -760,12 +807,31 @@
       const f = e.target.files?.[0];
       if (!f) return;
       const out = $("#user-batch-results");
-      out.innerHTML = `<div class="muted">Scoring uploaded CSV locally...</div>`;
+      out.innerHTML = `<div class="muted">Scoring uploaded CSV and persisting to Data Vault...</div>`;
       const fd = new FormData();
       fd.append("file", f);
-      const r = await fetch("/api/batch-score", { method: "POST", body: fd });
-      const d = await r.json();
-      renderBatchTable(out, d.rows || []);
+      try {
+        const sess = await ensureUserSession();
+        const r = await fetch("/api/v1/costing/batch", {
+          method: "POST",
+          headers: authHeaders(sess.token),
+          body: fd,
+        });
+        if (r.status === 403 || r.status === 401) {
+          renderRoleNotice(
+            out,
+            `Batch CSV upload requires Designer or Sourcing Engineer access (current role: ${roleLabel(state.userRole)}).`,
+            "designer",
+            "Designer",
+            null
+          );
+          return;
+        }
+        const d = await r.json();
+        renderBatchTable(out, d.rows || []);
+      } catch (err) {
+        out.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      }
     });
   }
 
@@ -778,11 +844,23 @@
     if (!kpiEl || !resEl) return;
     resEl.innerHTML = `<div class="muted">Solving constrained store-by-size allocation...</div>`;
     try {
-      const r = await fetch("/api/optimize-allocation", {
+      const sess = await ensureUserSession();
+      const r = await fetch("/api/v1/allocation/optimize", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders(sess.token) },
         body: JSON.stringify({ network_name: net, supply_factor: supplyFactor, min_presentation_per_store_size: 2 }),
       });
+      if (r.status === 403 || r.status === 401) {
+        kpiEl.innerHTML = "";
+        renderRoleNotice(
+          resEl,
+          `Port Disruption LP Optimizer requires Inventory Planner access (current role: ${roleLabel(state.userRole)}).`,
+          "inventory_planner",
+          "Inventory Planner",
+          runLpOptimizer
+        );
+        return;
+      }
       const d = await r.json();
       const p = d.payload;
       if (!p) {
@@ -821,7 +899,7 @@
   const lpNetSel = $("#lp-network-select");
   if (lpNetSel) lpNetSel.addEventListener("change", () => runLpOptimizer());
 
-  // ---- Benchmarks & Templates (Admin View) ----
+  // ---- Admin View: Benchmarks, Templates, Traces, Audit Log & Data Vault 2.0 ----
   $$("[data-bview]").forEach((b) =>
     b.addEventListener("click", () => {
       state.benchView = b.dataset.bview;
@@ -837,11 +915,16 @@
       if (!f) return;
       const fd = new FormData();
       fd.append("file", f);
-      const r = await fetch("/api/batch-score", { method: "POST", body: fd });
+      const token = await ensureAdminToken();
+      const r = await fetch("/api/v1/costing/batch", {
+        method: "POST",
+        headers: authHeaders(token),
+        body: fd,
+      });
       const d = await r.json();
       const rows = (d.rows || [])
         .map(
-          (x) => `<tr><td class="mono">${esc(x.style_id)}</td><td>${esc(x.region)}</td><td class="mono">${esc(x.status)}</td><td class="mono">${x.landed_usd != null ? "$" + Number(x.landed_usd).toFixed(2) : "—"}</td><td class="mono">${x.p10_usd != null ? "$" + Number(x.p10_usd).toFixed(2) + "–$" + Number(x.p90_usd).toFixed(2) : "—"}</td><td>${x.tariff_pct != null ? esc(x.tariff_pct) + "%" : "—"}</td></tr>`
+          (x) => `<tr><td class="mono">${esc(x.style_id)}</td><td>${esc(regionLabel(x.region))}</td><td class="mono">${esc(x.status)}</td><td class="mono">${x.landed_usd != null ? "$" + Number(x.landed_usd).toFixed(2) : "—"}</td><td class="mono">${x.p10_usd != null ? "$" + Number(x.p10_usd).toFixed(2) + "–$" + Number(x.p90_usd).toFixed(2) : "—"}</td><td>${x.tariff_pct != null ? esc(x.tariff_pct) + "%" : "—"}</td></tr>`
         )
         .join("");
       $("#batch-results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Style</th><th>Region</th><th>Status</th><th>Landed</th><th>80% Range</th><th>Eff. Duty</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -850,7 +933,8 @@
 
   async function loadBenchmarks() {
     if (!state.benchmarks) {
-      const res = await fetch("/api/benchmarks");
+      const token = await ensureAdminToken();
+      const res = await fetch("/api/v1/admin/benchmarks", { headers: authHeaders(token) });
       state.benchmarks = await res.json();
     }
     renderBenchmarks();
@@ -936,14 +1020,16 @@
   // ---- OpenTelemetry Traces ----
   $("#traces-refresh-btn").addEventListener("click", () => loadTraces());
   $("#traces-clear-btn").addEventListener("click", async () => {
-    await fetch("/api/traces", { method: "DELETE" });
+    const token = await ensureAdminToken();
+    await fetch("/api/v1/admin/traces", { method: "DELETE", headers: authHeaders(token) });
     state.selectedTraceId = null;
     state.selectedSpanId = null;
     loadTraces();
   });
 
   async function loadTraces() {
-    const res = await fetch("/api/traces");
+    const token = await ensureAdminToken();
+    const res = await fetch("/api/v1/admin/traces", { headers: authHeaders(token) });
     const data = await res.json();
     state.traces = data.traces || [];
     $("#traces-meta").textContent = `Source: ${data.trace_file} · OTLP: ${data.otlp_endpoint || "local JSONL"}`;
@@ -962,7 +1048,7 @@
 
     const cont = $("#traces-content");
     if (!state.traces.length) {
-      cont.innerHTML = `<div class="panel-card muted">No traces recorded yet. Run a prompt in <strong>Agent</strong> to capture a live OpenTelemetry span tree.</div>`;
+      cont.innerHTML = `<div class="panel-card muted">No traces recorded yet. Run a prompt in <strong>User</strong> to capture a live OpenTelemetry span tree.</div>`;
       return;
     }
 
@@ -1003,7 +1089,8 @@
   }
 
   async function loadWaterfall(tid) {
-    const res = await fetch(`/api/traces/${encodeURIComponent(tid)}`);
+    const token = await ensureAdminToken();
+    const res = await fetch(`/api/v1/admin/traces/${encodeURIComponent(tid)}`, { headers: authHeaders(token) });
     const data = await res.json();
     const spans = data.spans || [];
     const panel = $("#waterfall-panel");
@@ -1064,6 +1151,94 @@
         loadWaterfall(tid);
       })
     );
+  }
+
+  // ---- Admin Audit Log ----
+  const auditRefreshBtn = $("#audit-refresh-btn");
+  if (auditRefreshBtn) auditRefreshBtn.addEventListener("click", () => loadAuditLog());
+
+  async function loadAuditLog() {
+    const cont = $("#audit-content");
+    if (!cont) return;
+    try {
+      const token = await ensureAdminToken();
+      const res = await fetch("/api/v1/admin/audit-log?limit=100", { headers: authHeaders(token) });
+      const data = await res.json();
+      const events = data.events || [];
+      if (!events.length) {
+        cont.innerHTML = `<div class="panel-card muted">No audit events recorded yet.</div>`;
+        return;
+      }
+      const rows = events
+        .map(
+          (ev) => `
+          <tr>
+            <td class="mono">${esc(ev.timestamp_utc || "")}</td>
+            <td class="mono">${esc((ev.request_id || "").slice(0, 14))}</td>
+            <td class="mono">${esc(ev.user_id || "")}</td>
+            <td>${esc(ev.role || "")}</td>
+            <td class="mono">${esc(ev.action || "")}</td>
+            <td class="mono">${esc(ev.resource || "")}</td>
+            <td><span class="pill ${String(ev.status).includes("denied") || ev.status === "error" ? "bad" : "ok"}">${esc(ev.status || "")}</span></td>
+            <td class="mono">${esc(ev.detail || "")}</td>
+          </tr>`
+        )
+        .join("");
+      cont.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>Request ID</th><th>User</th><th>Role</th><th>Action</th><th>Resource</th><th>Status</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    } catch (err) {
+      cont.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ---- Admin Data Vault 2.0 Summary ----
+  const vaultRefreshBtn = $("#vault-refresh-btn");
+  if (vaultRefreshBtn) vaultRefreshBtn.addEventListener("click", () => loadDataVaultSummary());
+
+  function renderKvTable(title, mapObj) {
+    const rows = Object.entries(mapObj || {})
+      .map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="mono">${Number(v || 0).toLocaleString()}</td></tr>`)
+      .join("");
+    return `
+      <div class="panel-card">
+        <div class="panel-title" style="margin-bottom:8px">${esc(title)}</div>
+        <div class="table-wrap"><table><thead><tr><th>Table</th><th>Rows</th></tr></thead><tbody>${rows}</tbody></table></div>
+      </div>`;
+  }
+
+  async function loadDataVaultSummary() {
+    const kpiEl = $("#vault-kpis");
+    const cont = $("#vault-content");
+    if (!kpiEl || !cont) return;
+    try {
+      const token = await ensureAdminToken();
+      const res = await fetch("/api/v1/admin/data-vault/summary", { headers: authHeaders(token) });
+      const d = await res.json();
+      const sumVals = (obj) => Object.values(obj || {}).reduce((a, b) => a + Number(b || 0), 0);
+      kpiEl.innerHTML = `
+        <div class="kpi-card"><div class="kpi-label">Hubs (5)</div><div class="kpi-val">${sumVals(d.hubs).toLocaleString()}</div><div class="kpi-sub" style="color:var(--ink-muted)">Business key rows</div></div>
+        <div class="kpi-card"><div class="kpi-label">Links (4)</div><div class="kpi-val">${sumVals(d.links).toLocaleString()}</div><div class="kpi-sub" style="color:var(--ink-muted)">Relationships</div></div>
+        <div class="kpi-card"><div class="kpi-label">Satellites (7)</div><div class="kpi-val">${sumVals(d.satellites).toLocaleString()}</div><div class="kpi-sub" style="color:var(--ink-muted)">Insert-only history</div></div>
+        <div class="kpi-card"><div class="kpi-label">Ref &amp; Mart Views</div><div class="kpi-val">${sumVals(d.reference_tables)} / ${(d.information_mart_views || []).length}</div><div class="kpi-sub" style="color:var(--ink-muted)">Public macro + SQL views</div></div>
+      `;
+      const martsHtml = (d.information_mart_views || [])
+        .map((m) => `<tr><td class="mono">${esc(m)}</td><td>SQL View (Latest Sat)</td></tr>`)
+        .join("");
+      cont.innerHTML = `
+        <div class="vault-grid">
+          ${renderKvTable("Hubs (SHA-256 Hash Keys)", d.hubs)}
+          ${renderKvTable("Links", d.links)}
+          ${renderKvTable("Insert-Only Satellites (HashDiff)", d.satellites)}
+          <div class="panel-card">
+            <div class="panel-title" style="margin-bottom:8px">Reference &amp; Information Mart Views</div>
+            <div class="table-wrap"><table><thead><tr><th>Object</th><th>Type</th></tr></thead><tbody>
+              <tr><td class="mono">ref_macro_series</td><td>Reference (${Number(d.reference_tables?.ref_macro_series || 0)} rows)</td></tr>
+              ${martsHtml}
+            </tbody></table></div>
+          </div>
+        </div>`;
+    } catch (err) {
+      cont.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+    }
   }
 
   initHealth();

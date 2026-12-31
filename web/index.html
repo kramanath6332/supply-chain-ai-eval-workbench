@@ -38,28 +38,12 @@
         <span>Active Role (RBAC)</span>
         <select id="setting-role"></select>
       </label>
-      <label class="field">
-        <span>Provider</span>
-        <select id="setting-provider">
-          <option value="ollama">Local Ollama (Private)</option>
-          <option value="gemini">Gemini API</option>
-          <option value="openai">OpenAI-Compatible</option>
-        </select>
-      </label>
-      <label class="field">
-        <span>Model</span>
-        <select id="setting-model-select"></select>
-        <input id="setting-model-input" type="text" class="hidden" placeholder="e.g. gemini-2.5-flash" />
-      </label>
-      <label class="field hidden" id="field-base-url">
-        <span>OpenAI-Compatible Base URL</span>
-        <input id="setting-base-url" type="text" value="https://api.groq.com/openai/v1" />
-      </label>
-      <label class="field hidden" id="field-api-key">
-        <span>API Key</span>
-        <input id="setting-api-key" type="password" placeholder="Required for Gemini / OpenAI" />
-      </label>
-      <div class="settings-divider">Tools &amp; Governance</div>
+      <div class="backend-info-box">
+        <div class="backend-info-label">Active Backend</div>
+        <div id="server-backend-info" class="mono backend-info-val">Checking server...</div>
+        <div class="backend-info-sub">Configured via server .env (keys never sent from browser)</div>
+      </div>
+      <div class="settings-divider">Tools &amp; Security</div>
       <label class="toggle-row">
         <input id="setting-web-search" type="checkbox" checked />
         <span>Live web &amp; USITC search</span>
@@ -67,10 +51,6 @@
       <label class="toggle-row">
         <input id="setting-token-valid" type="checkbox" checked />
         <span>Session token valid</span>
-      </label>
-      <label class="toggle-row">
-        <input id="setting-compare-ab" type="checkbox" />
-        <span>Side-by-side A/B (raw vs. governed)</span>
       </label>
     </div>
   </div>
@@ -144,7 +124,7 @@
             </div>
             <div class="head-actions">
               <button id="user-batch-sample-btn" class="btn-primary" type="button">Score Sample BOM (4 Styles)</button>
-              <a class="btn-ghost" href="/api/templates/garment_bom_template.csv">Download Template</a>
+              <button class="btn-ghost" type="button" data-template="garment_bom_template.csv">Download Template</button>
             </div>
           </div>
           <div class="batch-upload-row">
@@ -193,6 +173,8 @@
             <button class="seg active" data-atab="benchmarks" type="button">Benchmarks</button>
             <button class="seg" data-atab="templates" type="button">Templates &amp; Batch CSV</button>
             <button class="seg" data-atab="traces" type="button">Traces</button>
+            <button class="seg" data-atab="audit" type="button">Audit Log</button>
+            <button class="seg" data-atab="vault" type="button">Data Vault 2.0</button>
           </nav>
         </div>
 
@@ -213,21 +195,21 @@
                 <div class="panel-title">BOM Costing CSV</div>
                 <p class="muted">Early-stage garment spec &amp; tariff-shock template for PLM exports.</p>
               </div>
-              <a class="btn-ghost" href="/api/templates/garment_bom_template.csv">Download CSV</a>
+              <button class="btn-ghost" type="button" data-template="garment_bom_template.csv">Download CSV</button>
             </div>
             <div class="template-card">
               <div>
                 <div class="panel-title">Store Allocation CSV</div>
                 <p class="muted">Store tiers, days-in-stock &amp; XS–XXL sales template for POS exports.</p>
               </div>
-              <a class="btn-ghost" href="/api/templates/store_size_allocation_template.csv">Download CSV</a>
+              <button class="btn-ghost" type="button" data-template="store_size_allocation_template.csv">Download CSV</button>
             </div>
             <div class="template-card">
               <div>
                 <div class="panel-title">RBAC Policy YAML</div>
                 <p class="muted">NIST AI 600-1 roles, OOD envelopes &amp; Critic loop policy template.</p>
               </div>
-              <a class="btn-ghost" href="/api/templates/rbac_governance_policy.yaml">Download YAML</a>
+              <button class="btn-ghost" type="button" data-template="rbac_governance_policy.yaml">Download YAML</button>
             </div>
           </div>
           <div class="panel-card">
@@ -250,6 +232,31 @@
           </div>
           <div id="traces-kpis" class="kpi-row kpi-4"></div>
           <div id="traces-content" class="panel-area"></div>
+        </div>
+
+        <div id="admin-audit" class="admin-pane">
+          <div class="section-head">
+            <div>
+              <p class="muted">Immutable SQLite audit trail across authenticated `/api/v1` actions, RBAC denials &amp; session turns</p>
+            </div>
+            <div class="head-actions">
+              <button id="audit-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+            </div>
+          </div>
+          <div id="audit-content" class="panel-area"></div>
+        </div>
+
+        <div id="admin-vault" class="admin-pane">
+          <div class="section-head">
+            <div>
+              <p id="vault-meta" class="muted">ANSI-SQL Data Vault 2.0 (SHA-256 hash keys, insert-only Satellites, Information Mart views)</p>
+            </div>
+            <div class="head-actions">
+              <button id="vault-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+            </div>
+          </div>
+          <div id="vault-kpis" class="kpi-row kpi-4"></div>
+          <div id="vault-content" class="panel-area"></div>
         </div>
       </div>
     </section>
