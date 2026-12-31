@@ -772,6 +772,22 @@ def test_shared_session_memory_across_runner_instances(isolated_trace_file: Path
     assert bus["critic_iterations"] == 1
 
 
+def test_explicit_order_volume_recovery_and_plain_escalation():
+    from src.adk_agent import _extract_explicit_order_volume, _format_plain_english_escalation
+
+    assert _extract_explicit_order_volume("Compare sourcing 10,000 fleece hoodies across Asia, Latin America, and Made in USA.") == 10000
+    assert _extract_explicit_order_volume("Estimate landed cost for 500 luxury heavy coats made of 650 GSM fabric.") == 500
+    assert _extract_explicit_order_volume("Cost 10k hoodies") == 10000
+    assert _extract_explicit_order_volume("Give me an exact factory quote for a woven shirt, though I don't know the GSM, trim count, or order quantity yet.") is None
+
+    msg = _format_plain_english_escalation(
+        "Cannot compute reliable cost estimate for ADK-COST-01: missing or invalid fields (order_volume_units). Escalated to designer to complete specifications."
+    )
+    assert "ADK-COST-01" not in msg
+    assert "order_volume_units" not in msg
+    assert "order quantity" in msg
+
+
 
 
 

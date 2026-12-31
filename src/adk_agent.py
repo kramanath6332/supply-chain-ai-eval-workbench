@@ -389,6 +389,43 @@ def _normalize_region(val: Optional[str]) -> Optional[str]:
     return str(val).strip()
 
 
+_FIELD_DISPLAY_NAMES: Dict[str, str] = {
+    "order_volume_units": "order quantity",
+    "fabric_gsm": "fabric weight (GSM)",
+    "seam_complexity_score": "seam complexity",
+    "trim_count": "trim count",
+    "construction_region": "sourcing region",
+    "garment_category": "garment type",
+    "fabric_type": "fabric type",
+}
+
+
+def _extract_explicit_order_volume(prompt: str) -> Optional[int]:
+    """Extract an explicit order quantity from the user prompt without guessing defaults."""
+    m = re.search(
+        r"(?i)\b(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k)?\s+(?:[a-z0-9-]+\s+){0,3}"
+        r"(?:units?|pcs?|pieces?|garments?|hoodies?|tees?|t-shirts?|shirts?|jackets?|leggings?|coats?|sweatshirts?)\b",
+        prompt or "",
+    )
+    if not m:
+        return None
+    try:
+        val = float(m.group(1).replace(",", "")) * (1000.0 if m.group(2) else 1.0)
+        qty = int(round(val))
+        return qty if qty > 0 else None
+    except Exception:
+        return None
+
+
+def _format_plain_english_escalation(raw_summary: str) -> str:
+    """Replace internal IDs and schema field names in user-facing escalation messages."""
+    txt = str(raw_summary or "").strip()
+    txt = re.sub(r"\s+for\s+ADK-(?:COST|ALLOC)-\d+", "", txt)
+    for raw_field, friendly in _FIELD_DISPLAY_NAMES.items():
+        txt = re.sub(rf"\b{re.escape(raw_field)}\b", friendly, txt)
+    return txt
+
+
 def _build_costing_spec_from_args(args: Dict[str, Any], style_id: str = "ADK-COST-01") -> GarmentSpecInput:
     def _opt_float(k: str) -> Optional[float]:
         v = args.get(k)
@@ -1265,7 +1302,7 @@ class IndependentNumericalCriticAgent(BaseAgent):
                 if st_val == DecisionStatus.DENIED_PERMISSION.value:
                     self._bus["final_answer"] = "Your current role does not have permission to run this analysis."
                 elif last_run.get("narrative_summary"):
-                    self._bus["final_answer"] = last_run["narrative_summary"]
+                    self._bus["final_answer"] = _format_plain_english_escalation(last_run["narrative_summary"])
                 yield Event(
                     invocation_id=ctx.invocation_id,
                     author=self.name,
@@ -1492,6 +1529,8 @@ class ADKSupplyChainAgentRunner:
                 size_grade_span = size_grade_span or defaults.get("size_grade_span", "standard_xs_xl")
                 if not has_lining and defaults.get("has_lining"):
                     has_lining = True
+            if order_volume_units is None:
+                order_volume_units = _extract_explicit_order_volume(str(bus.get("user_prompt") or ""))
             args = {
                 "garment_category": _normalize_category(garment_category),
                 "fabric_type": _normalize_fabric(fabric_type),
