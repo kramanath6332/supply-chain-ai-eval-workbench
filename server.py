@@ -29,6 +29,7 @@ from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_retail_network import NETWORK_STORE_PROFILES
 from src.adk_agent import (
     ADKSupplyChainAgentRunner,
+    DEFAULT_GEMINI_MODEL,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
     REGION_DISPLAY_NAMES,
@@ -148,7 +149,7 @@ def _resolve_server_llm_config() -> Dict[str, Optional[str]]:
     gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip() or None
     provider = (os.environ.get("MODEL_PROVIDER") or ("gemini" if gemini_key else "ollama")).strip().lower()
     if provider == "gemini" and gemini_key:
-        model = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+        model = (os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
         return {"provider": "gemini", "model": model, "base_url": None, "api_key": gemini_key}
     ollama_url = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).strip()
     ollama_model = (os.environ.get("AGENT_LLM_MODEL") or DEFAULT_MODEL).strip()
@@ -173,8 +174,10 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
     visual_data: Optional[Dict[str, Any]] = None
     all_payloads = gov.get("all_tool_payloads") or []
     lever_run = next((r for r in all_payloads if r.get("tool") == "analyze_cost_reduction_options" and (r.get("payload") or {}).get("levers")), None)
+    split_run = next((r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and (r.get("payload") or {}).get("blended_unit_cost_usd") is not None), None)
     costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
-    alloc_payload = (gov.get("orchestrator_response") or {}).get("raw_tool_payload")
+    alloc_run = next((r for r in all_payloads if r.get("tool") == "optimize_store_allocation" and r.get("payload")), None)
+    alloc_payload = (alloc_run or {}).get("payload") or (gov.get("orchestrator_response") or {}).get("raw_tool_payload")
 
     if lever_run:
         lp = lever_run["payload"]
@@ -196,13 +199,38 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
                 for lv in (lp.get("levers") or [])
             ],
         }
+    elif split_run:
+        sp = split_run["payload"]
+        p_lbl = sp.get("primary_region_label") or sp.get("primary_region") or "Primary"
+        s_lbl = sp.get("secondary_region_label") or sp.get("secondary_region") or "Secondary"
+        p_sh = float(sp.get("primary_share_pct") or 50.0)
+        s_sh = float(sp.get("secondary_share_pct") or 50.0)
+        vol = int(sp.get("order_volume_units") or 10000)
+        be_add = sp.get("breakeven_additional_tariff_pct")
+        be_eff = sp.get("breakeven_total_effective_tariff_pct")
+        visual_data = {
+            "kind": "reshoring_breakeven_split",
+            "primary_region": p_lbl,
+            "secondary_region": s_lbl,
+            "order_volume_units": vol,
+            "domestic_us_unit_cost_usd": sp.get("domestic_us_unit_cost_usd"),
+            "breakeven_additional_tariff_pct": be_add,
+            "breakeven_total_effective_tariff_pct": be_eff,
+            "headers": ["Sourcing Strategy", "Unit Cost", f"Total ({vol:,} Units)", "vs. 100% Primary"],
+            "rows": [
+                [f"100% {p_lbl}", f"${float(sp['primary_unit_cost_usd']):.2f}", f"${float(sp['primary_total_order_usd']):,.2f}", "Baseline"],
+                [f"{p_sh:.0f}/{s_sh:.0f} Split ({p_lbl} / {s_lbl})", f"${float(sp['blended_unit_cost_usd']):.2f}", f"${float(sp['blended_total_order_usd']):,.2f}", f"{float(sp['delta_vs_100pct_primary_usd']):+.2f}/unit"],
+                [f"100% {s_lbl}", f"${float(sp['secondary_unit_cost_usd']):.2f}", f"${float(sp['secondary_total_order_usd']):,.2f}", f"{(float(sp['secondary_unit_cost_usd']) - float(sp['primary_unit_cost_usd'])):+.2f}/unit"],
+            ],
+        }
     elif len(costing_runs) >= 2:
         visual_data = {
             "kind": "cost_comparison",
-            "headers": ["Region", "Landed / Unit", "80% Range", "Eff. Duty", "HTS"],
+            "headers": ["Region", "Tariff Shock", "Landed / Unit", "80% Range", "Eff. Duty", "HTS"],
             "rows": [
                 [
                     REGION_DISPLAY_NAMES.get((r.get("args") or {}).get("construction_region", ""), (r.get("args") or {}).get("construction_region", "")),
+                    f"+{float((r.get('args') or {}).get('tariff_shock_pct') or 0.0):.0f}%",
                     f"${float(r['payload']['point_estimate_usd']):.2f}",
                     f"${float(r['payload']['lower_bound_p10_usd']):.2f}-${float(r['payload']['upper_bound_p90_usd']):.2f}",
                     f"{r['payload'].get('effective_tariff_pct')}%",
@@ -211,9 +239,60 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
                 for r in costing_runs
             ],
         }
+    elif len(costing_runs) == 1:
+        r0 = costing_runs[0]
+        cp = r0["payload"]
+        bd = cp.get("breakdown") or {}
+        visual_data = {
+            "kind": "single_costing",
+            "region": REGION_DISPLAY_NAMES.get((r0.get("args") or {}).get("construction_region", ""), (r0.get("args") or {}).get("construction_region", "")),
+            "point_estimate_usd": cp.get("point_estimate_usd"),
+            "lower_bound_p10_usd": cp.get("lower_bound_p10_usd"),
+            "upper_bound_p90_usd": cp.get("upper_bound_p90_usd"),
+            "domestic_us_comparison_usd": cp.get("domestic_us_comparison_usd"),
+            "hts_code": cp.get("hts_code"),
+            "effective_tariff_pct": cp.get("effective_tariff_pct"),
+            "breakdown": [
+                ["Material", round(float(bd.get("material_usd") or 0.0), 2)],
+                ["Labor", round(float(bd.get("cmt_labor_usd") or 0.0), 2)],
+                ["Trims", round(float(bd.get("trim_hardware_usd") or 0.0), 2)],
+                ["Freight", round(float(bd.get("freight_usd") or 0.0), 2)],
+                ["Tariff", round(float(bd.get("hts_tariff_usd") or 0.0), 2)],
+            ],
+            "headers": ["Component", "USD / Unit"],
+            "rows": [
+                ["Material", f"${float(bd.get('material_usd') or 0.0):.2f}"],
+                ["Labor", f"${float(bd.get('cmt_labor_usd') or 0.0):.2f}"],
+                ["Trims", f"${float(bd.get('trim_hardware_usd') or 0.0):.2f}"],
+                ["Freight", f"${float(bd.get('freight_usd') or 0.0):.2f}"],
+                ["Tariff", f"${float(bd.get('hts_tariff_usd') or 0.0):.2f}"],
+            ],
+        }
     elif gov.get("tool_selected_by_llm") == "optimize_store_allocation" and alloc_payload:
+        risk_stores = list(alloc_payload.get("top_at_risk_stores") or [])
+        alloc_preview = [
+            [
+                str(a.get("store_id") or ""),
+                str(a.get("size") or ""),
+                str(a.get("predicted_demand_units") or 0),
+                str(a.get("baseline_static_units") or 0),
+                str(a.get("optimized_lp_units") or 0),
+            ]
+            for a in (alloc_payload.get("allocations") or [])[:14]
+        ]
         visual_data = {
             "kind": "allocation_summary",
+            "total_allocated_units": alloc_payload.get("total_allocated_units"),
+            "total_available_supply": alloc_payload.get("total_available_supply"),
+            "forecast_wape_pct": alloc_payload.get("forecast_wape_pct"),
+            "baseline_stockout_rate_pct": alloc_payload.get("baseline_stockout_rate_pct"),
+            "optimized_stockout_rate_pct": alloc_payload.get("optimized_stockout_rate_pct"),
+            "baseline_excess_units": alloc_payload.get("baseline_excess_units"),
+            "optimized_excess_units": alloc_payload.get("optimized_excess_units"),
+            "optimized_net_margin_usd": alloc_payload.get("optimized_net_margin_usd"),
+            "margin_improvement_pct": alloc_payload.get("margin_improvement_pct"),
+            "top_at_risk_stores": risk_stores,
+            "allocations_preview": alloc_preview,
             "headers": ["Metric", "Value"],
             "rows": [
                 ["Allocated / Supply", f"{alloc_payload.get('total_allocated_units')} / {alloc_payload.get('total_available_supply')} units"],
@@ -639,6 +718,7 @@ def api_v1_health() -> Dict[str, Any]:
         "status": "ok",
         "version": "v1",
         "provider": cfg["provider"],
+        "model": cfg["model"],
         "ollama_connected": ollama_ok,
         "gemini_configured": bool(os.environ.get("GEMINI_API_KEY")),
         "demo_auth_mode": is_demo_auth_mode(),
@@ -755,6 +835,7 @@ async def api_v1_session_turns(
                 api_key=cfg["api_key"],
                 session_service=_session_service,
                 session_memory=mem_snapshot,
+                vault=_store.vault,
             )
             gov_res = runner.run_governed_agent(
                 user=principal.to_user_context(),

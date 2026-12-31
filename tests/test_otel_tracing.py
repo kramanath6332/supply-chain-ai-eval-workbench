@@ -157,11 +157,15 @@ def test_multi_tool_union_critic_validation():
         {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "tier1_asia"}, "payload": r_asia.raw_tool_payload},
         {"tool": "estimate_garment_landed_cost", "args": {"construction_region": "near_shore_latam"}, "payload": r_latam.raw_tool_payload},
     ]
-    good_text = f"tier1_asia costs ${p1:.2f} vs near_shore_latam at ${p2:.2f} (a ${abs(p1 - p2):.2f} difference)."
+    good_text = f"Asia costs ${p1:.2f} vs Latin America at ${p2:.2f} (a ${abs(p1 - p2):.2f} difference)."
     ok, failures = _validate_multi_tool_narrative(orch, good_text, approved_runs)
     assert ok, f"Expected multi-tool valid prose to pass, got: {failures}"
 
-    bad_text = f"tier1_asia costs ${p1:.2f} vs near_shore_latam at $999.99."
+    bad_jargon = f"tier1_asia costs ${p1:.2f} vs near_shore_latam at ${p2:.2f}."
+    ok_j, failures_j = _validate_multi_tool_narrative(orch, bad_jargon, approved_runs)
+    assert not ok_j and any("internal system or tool terminology" in f for f in failures_j)
+
+    bad_text = f"Asia costs ${p1:.2f} vs Latin America at $999.99."
     ok_bad, failures_bad = _validate_multi_tool_narrative(orch, bad_text, approved_runs)
     assert not ok_bad and any("999.99" in f for f in failures_bad)
 
