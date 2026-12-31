@@ -155,3 +155,17 @@ def test_api_export_pdf_endpoint():
     assert "supply-chain-session-report.pdf" in r_ok.headers.get("content-disposition", "")
     assert r_ok.content.startswith(b"%PDF-1.4\n")
     assert r_ok.content.rstrip().endswith(b"%%EOF")
+
+
+def test_markdown_cleanup_and_frontend_renderer():
+    from src.pdf_export import _ascii_clean
+
+    cleaned = _ascii_clean("**Latin America** (*USITC HTS* `6110.30.30`): $21.45/unit")
+    assert cleaned == "Latin America (USITC HTS 6110.30.30): $21.45/unit"
+    assert "*" not in cleaned
+    assert "`" not in cleaned
+
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    assert "function renderMarkdown(" in r_js.text
+    assert "function renderInlineMarkdown(" in r_js.text
