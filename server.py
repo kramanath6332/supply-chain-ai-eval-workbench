@@ -29,6 +29,7 @@ from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_retail_network import NETWORK_STORE_PROFILES
 from src.adk_agent import (
     ADKSupplyChainAgentRunner,
+    DEFAULT_GEMINI_FALLBACK_MODEL,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
@@ -144,16 +145,105 @@ async def request_context_and_rate_limit(request: Request, call_next: Any) -> Re
     return response
 
 
-def _resolve_server_llm_config() -> Dict[str, Optional[str]]:
-    """Read provider credentials strictly from server environment (never from client JSON)."""
+def _resolve_server_llm_chain() -> List[Dict[str, Optional[str]]]:
+    """Return ordered primary -> backup LLM provider chain strictly from server env."""
     gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip() or None
     provider = (os.environ.get("MODEL_PROVIDER") or ("gemini" if gemini_key else "ollama")).strip().lower()
-    if provider == "gemini" and gemini_key:
-        model = (os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
-        return {"provider": "gemini", "model": model, "base_url": None, "api_key": gemini_key}
+    gemini_primary = (os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
+    gemini_backup = (os.environ.get("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK_MODEL).strip()
     ollama_url = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).strip()
     ollama_model = (os.environ.get("AGENT_LLM_MODEL") or DEFAULT_MODEL).strip()
-    return {"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None}
+    ollama_ok, _models = detect_ollama_status(ollama_url)
+
+    chain: List[Dict[str, Optional[str]]] = []
+    if provider == "gemini" and gemini_key:
+        chain.append({"provider": "gemini", "model": gemini_primary, "base_url": None, "api_key": gemini_key})
+        if gemini_backup and gemini_backup != gemini_primary:
+            chain.append({"provider": "gemini", "model": gemini_backup, "base_url": None, "api_key": gemini_key})
+        if ollama_ok:
+            chain.append({"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None})
+    else:
+        chain.append({"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None})
+        if gemini_key:
+            chain.append({"provider": "gemini", "model": gemini_primary, "base_url": None, "api_key": gemini_key})
+    return chain
+
+
+def _resolve_server_llm_config() -> Dict[str, Optional[str]]:
+    """Read primary provider credentials strictly from server environment (never from client JSON)."""
+    chain = _resolve_server_llm_chain()
+    return chain[0]
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    txt = f"{type(exc).__name__} {exc}".lower()
+    return any(tok in txt for tok in ("429", "resource_exhausted", "quota", "rate limit", "ratelimit"))
+
+
+def _run_turn_with_failover(
+    chain: List[Dict[str, Optional[str]]],
+    user_ctx: UserContext,
+    prompt: str,
+    session_id: str,
+    req_id: str,
+    base_mem_state: Dict[str, Any],
+    web_search_enabled: bool,
+    push_step: Any,
+) -> tuple[Any, Dict[str, Dict[str, Any]], Dict[str, Optional[str]]]:
+    """Try primary -> backup LLM tiers with clean per-attempt memory snapshots & audit logging."""
+    last_exc: Optional[Exception] = None
+    saw_rate_limit = False
+    t_start = time.perf_counter()
+
+    for idx, cfg in enumerate(chain):
+        mem_attempt: Dict[str, Dict[str, Any]] = {session_id: dict(base_mem_state)}
+        try:
+            runner = ADKSupplyChainAgentRunner(
+                orchestrator=_orch,
+                model=cfg["model"] or DEFAULT_MODEL,
+                base_url=cfg["base_url"] or DEFAULT_OLLAMA_BASE_URL,
+                api_key=cfg["api_key"],
+                session_service=_session_service,
+                session_memory=mem_attempt,
+                vault=_store.vault,
+            )
+            gov_res = runner.run_governed_agent(
+                user=user_ctx,
+                user_prompt=prompt,
+                session_id=session_id,
+                on_trace_event=push_step,
+                web_search_enabled=web_search_enabled,
+            )
+            return gov_res, mem_attempt, cfg
+        except Exception as exc:
+            last_exc = exc
+            if _is_rate_limit_error(exc):
+                saw_rate_limit = True
+            next_cfg = chain[idx + 1] if idx + 1 < len(chain) else None
+            if next_cfg is not None:
+                _store.record_audit(
+                    request_id=req_id,
+                    user_id=user_ctx.user_id,
+                    role=user_ctx.role.value,
+                    action="llm_failover",
+                    resource=f"/api/v1/sessions/{session_id}/turns",
+                    status="fallback",
+                    detail=f"{cfg['model']}->{next_cfg['model']} ({type(exc).__name__})",
+                )
+                push_step(
+                    {
+                        "type": "planning",
+                        "message": "Primary model busy — switching to backup model...",
+                        "elapsed_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                    }
+                )
+            continue
+
+    if saw_rate_limit:
+        err = RuntimeError("RATE_LIMITED")
+        err.__cause__ = last_exc
+        raise err
+    raise last_exc or RuntimeError("PROVIDER_UNAVAILABLE")
 
 
 def _status_label_for(status_val: str, has_ops: bool, has_card: bool) -> str:
@@ -174,7 +264,7 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
     visual_data: Optional[Dict[str, Any]] = None
     all_payloads = gov.get("all_tool_payloads") or []
     lever_run = next((r for r in all_payloads if r.get("tool") == "analyze_cost_reduction_options" and (r.get("payload") or {}).get("levers")), None)
-    split_run = next((r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and (r.get("payload") or {}).get("blended_unit_cost_usd") is not None), None)
+    split_runs = [r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and (r.get("payload") or {}).get("blended_unit_cost_usd") is not None]
     costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
     alloc_run = next((r for r in all_payloads if r.get("tool") == "optimize_store_allocation" and r.get("payload")), None)
     alloc_payload = (alloc_run or {}).get("payload") or (gov.get("orchestrator_response") or {}).get("raw_tool_payload")
@@ -199,29 +289,77 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
                 for lv in (lp.get("levers") or [])
             ],
         }
-    elif split_run:
-        sp = split_run["payload"]
-        p_lbl = sp.get("primary_region_label") or sp.get("primary_region") or "Primary"
-        s_lbl = sp.get("secondary_region_label") or sp.get("secondary_region") or "Secondary"
-        p_sh = float(sp.get("primary_share_pct") or 50.0)
-        s_sh = float(sp.get("secondary_share_pct") or 50.0)
-        vol = int(sp.get("order_volume_units") or 10000)
-        be_add = sp.get("breakeven_additional_tariff_pct")
-        be_eff = sp.get("breakeven_total_effective_tariff_pct")
+    elif split_runs:
+        sp_last = split_runs[-1]["payload"]
+        p_lbl = sp_last.get("primary_region_label") or sp_last.get("primary_region") or "Primary"
+        s_lbl = sp_last.get("secondary_region_label") or sp_last.get("secondary_region") or "Secondary"
+        vol = int(sp_last.get("order_volume_units") or 10000)
+        # Prefer a non-zero foreign->USA breakeven across all split runs for the header note
+        be_src = next(
+            (
+                r["payload"]
+                for r in split_runs
+                if (r["payload"].get("primary_region") in ("tier1_asia", "tier2_asia"))
+                and r["payload"].get("breakeven_additional_tariff_pct") is not None
+            ),
+            sp_last,
+        )
+        seen_labels: set[str] = set()
+        combined_rows: List[List[str]] = []
+
+        def _add_row(label: str, unit_usd: float, total_usd: float, delta_txt: str) -> None:
+            if label in seen_labels:
+                return
+            seen_labels.add(label)
+            combined_rows.append([label, f"${unit_usd:.2f}", f"${total_usd:,.2f}", delta_txt])
+
+        if len(split_runs) >= 2:
+            for r in split_runs:
+                sp = r["payload"]
+                pl = sp.get("primary_region_label") or sp.get("primary_region") or "Primary"
+                sl = sp.get("secondary_region_label") or sp.get("secondary_region") or "Secondary"
+                psh = float(sp.get("primary_share_pct") or 50.0)
+                ssh = float(sp.get("secondary_share_pct") or 50.0)
+                _add_row(f"100% {pl}", float(sp["primary_unit_cost_usd"]), float(sp["primary_total_order_usd"]), "Baseline")
+                _add_row(
+                    f"{psh:.0f}/{ssh:.0f} Split ({pl} / {sl})",
+                    float(sp["blended_unit_cost_usd"]),
+                    float(sp["blended_total_order_usd"]),
+                    f"{float(sp['delta_vs_100pct_primary_usd']):+.2f}/unit vs {pl}",
+                )
+                _add_row(
+                    f"100% {sl}",
+                    float(sp["secondary_unit_cost_usd"]),
+                    float(sp["secondary_total_order_usd"]),
+                    f"{(float(sp['secondary_unit_cost_usd']) - float(sp['primary_unit_cost_usd'])):+.2f}/unit vs {pl}",
+                )
+        else:
+            p_sh = float(sp_last.get("primary_share_pct") or 50.0)
+            s_sh = float(sp_last.get("secondary_share_pct") or 50.0)
+            _add_row(f"100% {p_lbl}", float(sp_last["primary_unit_cost_usd"]), float(sp_last["primary_total_order_usd"]), "Baseline")
+            _add_row(
+                f"{p_sh:.0f}/{s_sh:.0f} Split ({p_lbl} / {s_lbl})",
+                float(sp_last["blended_unit_cost_usd"]),
+                float(sp_last["blended_total_order_usd"]),
+                f"{float(sp_last['delta_vs_100pct_primary_usd']):+.2f}/unit",
+            )
+            _add_row(
+                f"100% {s_lbl}",
+                float(sp_last["secondary_unit_cost_usd"]),
+                float(sp_last["secondary_total_order_usd"]),
+                f"{(float(sp_last['secondary_unit_cost_usd']) - float(sp_last['primary_unit_cost_usd'])):+.2f}/unit",
+            )
+
         visual_data = {
             "kind": "reshoring_breakeven_split",
-            "primary_region": p_lbl,
+            "primary_region": be_src.get("primary_region_label") or p_lbl,
             "secondary_region": s_lbl,
             "order_volume_units": vol,
-            "domestic_us_unit_cost_usd": sp.get("domestic_us_unit_cost_usd"),
-            "breakeven_additional_tariff_pct": be_add,
-            "breakeven_total_effective_tariff_pct": be_eff,
-            "headers": ["Sourcing Strategy", "Unit Cost", f"Total ({vol:,} Units)", "vs. 100% Primary"],
-            "rows": [
-                [f"100% {p_lbl}", f"${float(sp['primary_unit_cost_usd']):.2f}", f"${float(sp['primary_total_order_usd']):,.2f}", "Baseline"],
-                [f"{p_sh:.0f}/{s_sh:.0f} Split ({p_lbl} / {s_lbl})", f"${float(sp['blended_unit_cost_usd']):.2f}", f"${float(sp['blended_total_order_usd']):,.2f}", f"{float(sp['delta_vs_100pct_primary_usd']):+.2f}/unit"],
-                [f"100% {s_lbl}", f"${float(sp['secondary_unit_cost_usd']):.2f}", f"${float(sp['secondary_total_order_usd']):,.2f}", f"{(float(sp['secondary_unit_cost_usd']) - float(sp['primary_unit_cost_usd'])):+.2f}/unit"],
-            ],
+            "domestic_us_unit_cost_usd": be_src.get("domestic_us_unit_cost_usd"),
+            "breakeven_additional_tariff_pct": be_src.get("breakeven_additional_tariff_pct"),
+            "breakeven_total_effective_tariff_pct": be_src.get("breakeven_total_effective_tariff_pct"),
+            "headers": ["Sourcing Strategy", "Unit Cost", f"Total ({vol:,} Units)", "Comparison"],
+            "rows": combined_rows,
         }
     elif len(costing_runs) >= 2:
         visual_data = {
@@ -712,13 +850,17 @@ def api_clear_traces() -> Dict[str, bool]:
 
 @app.get("/api/v1/health")
 def api_v1_health() -> Dict[str, Any]:
-    cfg = _resolve_server_llm_config()
-    ollama_ok, _models = detect_ollama_status(cfg["base_url"] or DEFAULT_OLLAMA_BASE_URL)
+    chain = _resolve_server_llm_chain()
+    cfg = chain[0]
+    ollama_ok = any(c["provider"] == "ollama" for c in chain)
+    if not ollama_ok:
+        ollama_ok, _models = detect_ollama_status(os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL)
     return {
         "status": "ok",
         "version": "v1",
         "provider": cfg["provider"],
         "model": cfg["model"],
+        "fallback_chain": [f"{c['provider']}:{c['model']}" for c in chain],
         "ollama_connected": ollama_ok,
         "gemini_configured": bool(os.environ.get("GEMINI_API_KEY")),
         "demo_auth_mode": is_demo_auth_mode(),
@@ -827,28 +969,22 @@ async def api_v1_session_turns(
 
     def worker() -> None:
         try:
-            cfg = _resolve_server_llm_config()
-            runner = ADKSupplyChainAgentRunner(
-                orchestrator=_orch,
-                model=cfg["model"] or DEFAULT_MODEL,
-                base_url=cfg["base_url"] or DEFAULT_OLLAMA_BASE_URL,
-                api_key=cfg["api_key"],
-                session_service=_session_service,
-                session_memory=mem_snapshot,
-                vault=_store.vault,
-            )
-            gov_res = runner.run_governed_agent(
-                user=principal.to_user_context(),
-                user_prompt=prompt,
+            chain = _resolve_server_llm_chain()
+            gov_res, mem_used, cfg_used = _run_turn_with_failover(
+                chain=chain,
+                user_ctx=principal.to_user_context(),
+                prompt=prompt,
                 session_id=session_id,
-                on_trace_event=push_step,
+                req_id=req_id,
+                base_mem_state=dict(sess.get("state") or {}),
                 web_search_enabled=bool(req.web_search_enabled),
+                push_step=push_step,
             )
             gov_dict = gov_res.to_dict()
             turn_id = f"turn-{uuid.uuid4().hex[:12]}"
             dto = build_user_turn_dto(turn_id=turn_id, gov=gov_dict)
-            if session_id in mem_snapshot:
-                _store.update_session_state(session_id, mem_snapshot[session_id])
+            if session_id in mem_used:
+                _store.update_session_state(session_id, mem_used[session_id])
             _store.record_turn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -870,10 +1006,17 @@ async def api_v1_session_turns(
                 action="session_turn",
                 resource=f"/api/v1/sessions/{session_id}/turns",
                 status=dto["status"],
-                detail=f"turn_id={turn_id}",
+                detail=f"turn_id={turn_id};model={cfg_used['model']}",
             )
             loop.call_soon_threadsafe(queue.put_nowait, ("result", dto))
         except Exception as exc:
+            is_rl = str(exc) == "RATE_LIMITED" or _is_rate_limit_error(exc)
+            err_code = "RATE_LIMITED" if is_rl else "PROVIDER_UNAVAILABLE"
+            err_msg = (
+                "AI model rate limits are temporarily reached across primary and backup models. Please wait ~30 seconds and retry."
+                if is_rl
+                else "AI model backends are temporarily unavailable. Please verify connectivity or start local Ollama."
+            )
             _store.record_audit(
                 request_id=req_id,
                 user_id=principal.user_id,
@@ -881,11 +1024,11 @@ async def api_v1_session_turns(
                 action="session_turn",
                 resource=f"/api/v1/sessions/{session_id}/turns",
                 status="error",
-                detail=type(exc).__name__,
+                detail=f"{err_code}:{type(exc.__cause__ or exc).__name__}",
             )
             loop.call_soon_threadsafe(
                 queue.put_nowait,
-                ("error", {"error_code": "INTERNAL_ERROR", "request_id": req_id}),
+                ("error", {"error_code": err_code, "message": err_msg, "request_id": req_id}),
             )
         finally:
             loop.call_soon_threadsafe(queue.put_nowait, ("done", {}))
