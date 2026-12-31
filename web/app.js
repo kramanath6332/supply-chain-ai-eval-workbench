@@ -32,6 +32,68 @@
       .replace(/"/g, "&quot;");
   }
 
+  function renderInlineMarkdown(escapedLine) {
+    return escapedLine
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>");
+  }
+
+  function renderMarkdown(rawText) {
+    const lines = String(rawText ?? "").replace(/\r\n/g, "\n").split("\n");
+    const blocks = [];
+    let para = [];
+    let listTag = null;
+    let listItems = [];
+
+    const flushPara = () => {
+      if (para.length) {
+        blocks.push(`<p>${para.join("<br />")}</p>`);
+        para = [];
+      }
+    };
+    const flushList = () => {
+      if (listTag && listItems.length) {
+        blocks.push(`<${listTag}>${listItems.map((it) => `<li>${it}</li>`).join("")}</${listTag}>`);
+        listTag = null;
+        listItems = [];
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushPara();
+        flushList();
+        continue;
+      }
+      const olMatch = rawLine.match(/^\s*\d+\.\s+(.*)$/);
+      const ulMatch = rawLine.match(/^\s*[-*]\s+(.*)$/);
+      const hMatch = rawLine.match(/^\s*#{1,4}\s+(.*)$/);
+      if (olMatch) {
+        flushPara();
+        if (listTag && listTag !== "ol") flushList();
+        listTag = "ol";
+        listItems.push(renderInlineMarkdown(esc(olMatch[1])));
+      } else if (ulMatch) {
+        flushPara();
+        if (listTag && listTag !== "ul") flushList();
+        listTag = "ul";
+        listItems.push(renderInlineMarkdown(esc(ulMatch[1])));
+      } else if (hMatch) {
+        flushPara();
+        flushList();
+        blocks.push(`<h4 class="md-heading">${renderInlineMarkdown(esc(hMatch[1]))}</h4>`);
+      } else {
+        flushList();
+        para.push(renderInlineMarkdown(esc(rawLine)));
+      }
+    }
+    flushPara();
+    flushList();
+    return blocks.join("");
+  }
+
   function fmtSec(ms) {
     const n = Number(ms || 0);
     return `${(n / 1000).toFixed(n >= 10000 ? 1 : 2)}s`;
@@ -598,7 +660,7 @@
             bodyEl.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:12px;">
                 <span class="pill ${pill.cls}">${esc(pill.text)}</span>
-                <div class="answer-text">${esc(dto.answer || "")}</div>
+                <div class="answer-text">${renderMarkdown(dto.answer || "")}</div>
                 ${renderSourcesFromDto(dto)}
                 ${renderVisualFromDto(dto)}
                 ${renderDetailsFromDto(dto)}

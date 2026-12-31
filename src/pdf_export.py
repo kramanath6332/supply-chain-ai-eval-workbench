@@ -40,8 +40,10 @@ def _ascii_clean(text: str) -> str:
     s = str(text or "")
     for src, dst in _UNICODE_REPLACEMENTS:
         s = s.replace(src, dst)
-    # Strip markdown bold markers for cleaner PDF prose
-    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    # Strip markdown bold, italic & inline code markers for cleaner PDF prose
+    s = re.sub(r"\*\*([^*\n]+?)\*\*", r"\1", s)
+    s = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"\1", s)
+    s = re.sub(r"`([^`\n]+?)`", r"\1", s)
     out = []
     for ch in s:
         code = ord(ch)
