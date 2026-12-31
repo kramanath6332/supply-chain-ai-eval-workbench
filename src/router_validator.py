@@ -43,6 +43,7 @@ ROLE_SCOPE_MATRIX: Dict[UserRole, set] = {
     UserRole.SOURCING_ENGINEER: {"costing:estimate", "costing:review"},
     UserRole.INVENTORY_PLANNER: {"allocation:optimize"},
     UserRole.READ_ONLY_VIEWER: set(),
+    UserRole.ADMIN: {"admin:audit", "costing:estimate", "costing:review", "allocation:optimize"},
     UserRole.UNAUTHORIZED: set(),
 }
 

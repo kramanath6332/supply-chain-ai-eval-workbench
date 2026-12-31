@@ -22,6 +22,7 @@ class UserRole(str, Enum):
     SOURCING_ENGINEER = "sourcing_engineer"
     INVENTORY_PLANNER = "inventory_planner"
     READ_ONLY_VIEWER = "read_only_viewer"
+    ADMIN = "admin"
     UNAUTHORIZED = "unauthorized"
 
 
