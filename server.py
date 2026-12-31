@@ -8,19 +8,22 @@ and Critic verification alongside Benchmarks, Reusable Templates, and OpenTeleme
 from __future__ import annotations
 
 import asyncio
+import collections
 import io
 import json
 import os
+import time
+import uuid
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncGenerator, Deque, Dict, List, Optional
 
 import pandas as pd
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from google.adk.sessions import InMemorySessionService
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_retail_network import NETWORK_STORE_PROFILES
@@ -28,12 +31,19 @@ from src.adk_agent import (
     ADKSupplyChainAgentRunner,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_BASE_URL,
+    REGION_DISPLAY_NAMES,
     _build_allocation_request_from_args,
     detect_ollama_status,
 )
 from src.allocation_engine import RetailAllocationEngine
+from src.auth import (
+    Principal,
+    get_current_principal,
+    is_demo_auth_mode,
+    issue_token,
+    require_scope,
+)
 from src.costing_engine import GarmentCostingEngine
-from src.pdf_export import build_conversation_pdf
 from src.factory_efficiency_model import train_real_uci_factory_model
 from src.otel_tracing import (
     DEFAULT_TRACE_FILE,
@@ -42,19 +52,51 @@ from src.otel_tracing import (
     load_recent_traces,
     setup_otel_tracing,
 )
-from src.router_validator import SupplyChainOrchestrator
+from src.pdf_export import build_conversation_pdf
+from src.router_validator import ROLE_SCOPE_MATRIX, SupplyChainOrchestrator
 from src.schemas import GarmentSpecInput, UserContext, UserRole
+from src.storage import WorkbenchStore
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 TEMPLATES_DIR = ROOT / "templates"
 AGENT_EVAL_PATH = ROOT / "docs" / "agent_eval_results.json"
 BENCHMARK_JSON_PATH = ROOT / "docs" / "benchmark_metrics.json"
+MAX_BATCH_CSV_BYTES = 1_048_576  # 1 MB hard upload cap
+
+
+def _load_dotenv_if_present(env_path: Path) -> None:
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            val = v.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except Exception:
+        pass
+
+
+_load_dotenv_if_present(ROOT / ".env")
 
 ALLOWED_TEMPLATES = {
     "garment_bom_template.csv": "text/csv",
     "store_size_allocation_template.csv": "text/csv",
     "rbac_governance_policy.yaml": "application/x-yaml",
+}
+
+_ROLE_LABELS: Dict[str, str] = {
+    UserRole.DESIGNER.value: "Designer",
+    UserRole.SOURCING_ENGINEER.value: "Sourcing Engineer",
+    UserRole.INVENTORY_PLANNER.value: "Inventory Planner",
+    UserRole.READ_ONLY_VIEWER.value: "Read-Only Viewer",
+    UserRole.ADMIN.value: "Admin",
+    UserRole.UNAUTHORIZED.value: "Unauthorized",
 }
 
 app = FastAPI(title="Supply-Chain AI Workbench", version="2.0.0")
@@ -68,6 +110,181 @@ _orch = SupplyChainOrchestrator(
 _real_uci_ml = train_real_uci_factory_model(seed=42)
 _session_service = InMemorySessionService()
 _session_memory: Dict[str, Dict[str, Any]] = {}
+_store = WorkbenchStore()
+_rate_buckets: Dict[str, Deque[float]] = {}
+
+
+def _rate_limit_per_min() -> int:
+    try:
+        return max(10, int(os.environ.get("WORKBENCH_RATE_LIMIT_PER_MIN", "120")))
+    except ValueError:
+        return 120
+
+
+@app.middleware("http")
+async def request_context_and_rate_limit(request: Request, call_next: Any) -> Response:
+    req_id = request.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:12]}"
+    request.state.request_id = req_id
+    if request.url.path.startswith("/api/"):
+        client_ip = request.client.host if request.client else "local"
+        now = time.monotonic()
+        bucket = _rate_buckets.setdefault(client_ip, collections.deque())
+        while bucket and now - bucket[0] > 60.0:
+            bucket.popleft()
+        if len(bucket) >= _rate_limit_per_min():
+            return JSONResponse(
+                status_code=429,
+                content={"error_code": "RATE_LIMITED", "request_id": req_id},
+                headers={"X-Request-ID": req_id},
+            )
+        bucket.append(now)
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = req_id
+    return response
+
+
+def _resolve_server_llm_config() -> Dict[str, Optional[str]]:
+    """Read provider credentials strictly from server environment (never from client JSON)."""
+    gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip() or None
+    provider = (os.environ.get("MODEL_PROVIDER") or ("gemini" if gemini_key else "ollama")).strip().lower()
+    if provider == "gemini" and gemini_key:
+        model = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+        return {"provider": "gemini", "model": model, "base_url": None, "api_key": gemini_key}
+    ollama_url = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).strip()
+    ollama_model = (os.environ.get("AGENT_LLM_MODEL") or DEFAULT_MODEL).strip()
+    return {"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None}
+
+
+def _status_label_for(status_val: str, has_ops: bool, has_card: bool) -> str:
+    if status_val == "approved_for_human_review":
+        if not has_ops and not has_card:
+            return "Verified"
+        if not has_ops and has_card:
+            return "Verified · Overview"
+        return "Verified · Ready for review"
+    if "denied" in status_val:
+        return "Blocked · Access restricted"
+    if "rejected" in status_val:
+        return "Verification failed · Please retry"
+    return "Needs more details"
+
+
+def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, Any]], List[Dict[str, str]]]:
+    visual_data: Optional[Dict[str, Any]] = None
+    all_payloads = gov.get("all_tool_payloads") or []
+    lever_run = next((r for r in all_payloads if r.get("tool") == "analyze_cost_reduction_options" and (r.get("payload") or {}).get("levers")), None)
+    costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
+    alloc_payload = (gov.get("orchestrator_response") or {}).get("raw_tool_payload")
+
+    if lever_run:
+        lp = lever_run["payload"]
+        visual_data = {
+            "kind": "cost_reduction_levers",
+            "baseline_region": REGION_DISPLAY_NAMES.get(lp.get("baseline_region", ""), lp.get("baseline_region", "")),
+            "baseline_landed_usd": lp.get("baseline_landed_usd"),
+            "baseline_labor_usd": lp.get("baseline_labor_usd"),
+            "order_volume_units": lp.get("order_volume_units"),
+            "headers": ["Lever", "New Labor", "New Landed", "Saves / Unit", "Total Savings"],
+            "rows": [
+                [
+                    lv["lever_name"],
+                    f"${float(lv['new_labor_usd']):.2f}",
+                    f"${float(lv['new_landed_usd']):.2f}",
+                    f"${float(lv['landed_savings_usd']):.2f}",
+                    f"${float(lv['total_order_savings_usd']):,.2f}",
+                ]
+                for lv in (lp.get("levers") or [])
+            ],
+        }
+    elif len(costing_runs) >= 2:
+        visual_data = {
+            "kind": "cost_comparison",
+            "headers": ["Region", "Landed / Unit", "80% Range", "Eff. Duty", "HTS"],
+            "rows": [
+                [
+                    REGION_DISPLAY_NAMES.get((r.get("args") or {}).get("construction_region", ""), (r.get("args") or {}).get("construction_region", "")),
+                    f"${float(r['payload']['point_estimate_usd']):.2f}",
+                    f"${float(r['payload']['lower_bound_p10_usd']):.2f}-${float(r['payload']['upper_bound_p90_usd']):.2f}",
+                    f"{r['payload'].get('effective_tariff_pct')}%",
+                    str(r["payload"].get("hts_code") or ""),
+                ]
+                for r in costing_runs
+            ],
+        }
+    elif gov.get("tool_selected_by_llm") == "optimize_store_allocation" and alloc_payload:
+        visual_data = {
+            "kind": "allocation_summary",
+            "headers": ["Metric", "Value"],
+            "rows": [
+                ["Allocated / Supply", f"{alloc_payload.get('total_allocated_units')} / {alloc_payload.get('total_available_supply')} units"],
+                ["Forecast WAPE", f"{float(alloc_payload.get('forecast_wape_pct', 0)):.1f}%"],
+                ["Stockout Rate", f"{float(alloc_payload.get('optimized_stockout_rate_pct', 0)):.1f}%"],
+                ["Excess Units", str(alloc_payload.get("optimized_excess_units"))],
+                ["Net Margin", f"${float(alloc_payload.get('optimized_net_margin_usd', 0)):,.2f} (+{float(alloc_payload.get('margin_improvement_pct', 0)):.2f}%)"],
+            ],
+        }
+    elif gov.get("system_card_payload"):
+        sc = gov["system_card_payload"]
+        visual_data = {
+            "kind": "capabilities_overview",
+            "capabilities": list(sc.get("what_i_can_do") or []),
+            "guardrails": list(sc.get("what_i_refuse_to_do") or []),
+        }
+
+    sources: List[Dict[str, str]] = []
+    ws = gov.get("web_search_payload")
+    if isinstance(ws, dict):
+        for h in ws.get("usitc_hts_matches") or []:
+            rate = f" ({h['general']})" if h.get("general") else ""
+            sources.append({"label": f"USITC {h.get('htsno') or 'HTS'}{rate}", "url": str(h.get("url") or "https://hts.usitc.gov/")})
+        for w in ws.get("web_results") or []:
+            if w.get("url"):
+                sources.append({"label": str(w.get("title") or w["url"]), "url": str(w["url"])})
+    return visual_data, sources
+
+
+def build_user_turn_dto(turn_id: str, gov: Dict[str, Any]) -> Dict[str, Any]:
+    """Strict allowlist DTO for User-plane responses — zero internal mechanics on the wire."""
+    visual_data, sources = _build_visual_and_sources(gov)
+    has_ops = bool(gov.get("all_tool_payloads"))
+    has_card = bool(gov.get("system_card_payload"))
+    status_val = str(gov.get("final_status") or "")
+    role_val = str(gov.get("user_role") or "")
+    return {
+        "turn_id": turn_id,
+        "session_id": str(gov.get("session_id") or ""),
+        "status": status_val,
+        "status_label": _status_label_for(status_val, has_ops, has_card),
+        "answer": str(gov.get("final_answer") or ""),
+        "visual_data": visual_data,
+        "sources": sources,
+        "role_label": _ROLE_LABELS.get(role_val, role_val.replace("_", " ").title()),
+        "latency_ms": float(gov.get("total_latency_ms") or 0.0),
+    }
+
+
+class DemoTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = UserRole.DESIGNER.value
+    user_id: Optional[str] = None
+
+
+class ChatV1TurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prompt: str
+    web_search_enabled: bool = True
+
+
+class UserTurnDTO(BaseModel):
+    turn_id: str
+    session_id: str
+    status: str
+    status_label: str
+    answer: str
+    visual_data: Optional[Dict[str, Any]] = None
+    sources: List[Dict[str, str]] = []
+    role_label: str
+    latency_ms: float
 
 
 class ChatStreamRequest(BaseModel):
@@ -381,6 +598,378 @@ def api_trace_detail(trace_id: str) -> Dict[str, Any]:
 def api_clear_traces() -> Dict[str, bool]:
     clear_trace_log()
     return {"cleared": True}
+
+
+# ===========================================================================
+# VERSIONED PRODUCTION API v1 (Signed Bearer JWT + RBAC + Strict User DTOs)
+# ===========================================================================
+
+
+@app.get("/api/v1/health")
+def api_v1_health() -> Dict[str, Any]:
+    cfg = _resolve_server_llm_config()
+    ollama_ok, _models = detect_ollama_status(cfg["base_url"] or DEFAULT_OLLAMA_BASE_URL)
+    return {
+        "status": "ok",
+        "version": "v1",
+        "provider": cfg["provider"],
+        "ollama_connected": ollama_ok,
+        "gemini_configured": bool(os.environ.get("GEMINI_API_KEY")),
+        "demo_auth_mode": is_demo_auth_mode(),
+        "roles": [
+            UserRole.DESIGNER.value,
+            UserRole.SOURCING_ENGINEER.value,
+            UserRole.INVENTORY_PLANNER.value,
+            UserRole.READ_ONLY_VIEWER.value,
+            UserRole.ADMIN.value,
+        ],
+        "templates": sorted(ALLOWED_TEMPLATES.keys()),
+    }
+
+
+@app.post("/api/v1/auth/demo-token")
+def api_v1_demo_token(req: DemoTokenRequest, request: Request) -> Dict[str, Any]:
+    if not is_demo_auth_mode():
+        raise HTTPException(status_code=403, detail="Demo auth mode is disabled.")
+    try:
+        role_enum = UserRole(req.role)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid role.")
+    if role_enum == UserRole.UNAUTHORIZED:
+        raise HTTPException(status_code=403, detail="Cannot issue token for unauthorized role.")
+    uid = (req.user_id or f"demo-{role_enum.value}-{uuid.uuid4().hex[:6]}").strip()
+    token = issue_token(user_id=uid, role=role_enum, ttl_seconds=3600)
+    principal_scopes = sorted(ROLE_SCOPE_MATRIX.get(role_enum, set()))
+    _store.record_audit(
+        request_id=getattr(request.state, "request_id", ""),
+        user_id=uid,
+        role=role_enum.value,
+        action="issue_demo_token",
+        resource="/api/v1/auth/demo-token",
+        status="ok",
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user_id": uid,
+        "role": role_enum.value,
+        "role_label": _ROLE_LABELS.get(role_enum.value, role_enum.value),
+        "scopes": principal_scopes,
+        "expires_in": 3600,
+    }
+
+
+@app.post("/api/v1/sessions")
+def api_v1_create_session(
+    request: Request,
+    principal: Principal = Depends(get_current_principal),
+) -> Dict[str, Any]:
+    sess = _store.create_session(owner_user_id=principal.user_id, role=principal.role.value)
+    _store.record_audit(
+        request_id=getattr(request.state, "request_id", ""),
+        user_id=principal.user_id,
+        role=principal.role.value,
+        action="create_session",
+        resource=f"/api/v1/sessions/{sess['session_id']}",
+        status="ok",
+    )
+    return {
+        "session_id": sess["session_id"],
+        "role": sess["role"],
+        "created_utc": sess["created_utc"],
+    }
+
+
+@app.post("/api/v1/sessions/{session_id}/turns")
+async def api_v1_session_turns(
+    session_id: str,
+    req: ChatV1TurnRequest,
+    request: Request,
+    principal: Principal = Depends(get_current_principal),
+) -> StreamingResponse:
+    prompt = (req.prompt or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
+
+    try:
+        sess = _store.get_session_owned(session_id, principal.user_id)
+    except PermissionError:
+        _store.record_audit(
+            request_id=getattr(request.state, "request_id", ""),
+            user_id=principal.user_id,
+            role=principal.role.value,
+            action="session_turn",
+            resource=f"/api/v1/sessions/{session_id}/turns",
+            status="denied_cross_user",
+        )
+        raise HTTPException(status_code=403, detail="Forbidden session access.")
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    req_id = getattr(request.state, "request_id", f"req-{uuid.uuid4().hex[:12]}")
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Optional[tuple[str, Any]]] = asyncio.Queue()
+    mem_snapshot: Dict[str, Dict[str, Any]] = {session_id: dict(sess.get("state") or {})}
+
+    def push_step(entry: Dict[str, Any]) -> None:
+        clean_step = {
+            "type": str(entry.get("type") or "step"),
+            "message": str(entry.get("message") or ""),
+            "elapsed_ms": float(entry.get("elapsed_ms") or 0.0),
+        }
+        loop.call_soon_threadsafe(queue.put_nowait, ("step", clean_step))
+
+    def worker() -> None:
+        try:
+            cfg = _resolve_server_llm_config()
+            runner = ADKSupplyChainAgentRunner(
+                orchestrator=_orch,
+                model=cfg["model"] or DEFAULT_MODEL,
+                base_url=cfg["base_url"] or DEFAULT_OLLAMA_BASE_URL,
+                api_key=cfg["api_key"],
+                session_service=_session_service,
+                session_memory=mem_snapshot,
+            )
+            gov_res = runner.run_governed_agent(
+                user=principal.to_user_context(),
+                user_prompt=prompt,
+                session_id=session_id,
+                on_trace_event=push_step,
+                web_search_enabled=bool(req.web_search_enabled),
+            )
+            gov_dict = gov_res.to_dict()
+            turn_id = f"turn-{uuid.uuid4().hex[:12]}"
+            dto = build_user_turn_dto(turn_id=turn_id, gov=gov_dict)
+            if session_id in mem_snapshot:
+                _store.update_session_state(session_id, mem_snapshot[session_id])
+            _store.record_turn(
+                turn_id=turn_id,
+                session_id=session_id,
+                owner_user_id=principal.user_id,
+                role=principal.role.value,
+                prompt=prompt,
+                answer=dto["answer"],
+                status=dto["status"],
+                status_label=dto["status_label"],
+                visual_data=dto["visual_data"],
+                sources=dto["sources"],
+                latency_ms=dto["latency_ms"],
+                trace_id=gov_res.trace_id,
+            )
+            _store.record_audit(
+                request_id=req_id,
+                user_id=principal.user_id,
+                role=principal.role.value,
+                action="session_turn",
+                resource=f"/api/v1/sessions/{session_id}/turns",
+                status=dto["status"],
+                detail=f"turn_id={turn_id}",
+            )
+            loop.call_soon_threadsafe(queue.put_nowait, ("result", dto))
+        except Exception as exc:
+            _store.record_audit(
+                request_id=req_id,
+                user_id=principal.user_id,
+                role=principal.role.value,
+                action="session_turn",
+                resource=f"/api/v1/sessions/{session_id}/turns",
+                status="error",
+                detail=type(exc).__name__,
+            )
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                ("error", {"error_code": "INTERNAL_ERROR", "request_id": req_id}),
+            )
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", {}))
+            loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        task = loop.run_in_executor(None, worker)
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                ev_name, payload = item
+                yield _sse_frame(ev_name, payload)
+        finally:
+            if not task.done():
+                await asyncio.shield(task)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/v1/sessions/{session_id}/export.pdf")
+def api_v1_export_pdf(
+    session_id: str,
+    principal: Principal = Depends(get_current_principal),
+) -> Response:
+    try:
+        sess = _store.get_session_owned(session_id, principal.user_id)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Forbidden session access.")
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    stored_turns = _store.list_session_turns(session_id, principal.user_id)
+    if not stored_turns:
+        raise HTTPException(status_code=400, detail="No turns recorded for this session.")
+    pdf_turns: List[Dict[str, Any]] = []
+    for t in stored_turns:
+        vd = t.get("visual_data") or {}
+        pdf_turns.append(
+            {
+                "role": _ROLE_LABELS.get(t["role"], t["role"]),
+                "status_label": t["status_label"],
+                "timestamp": t["timestamp"],
+                "prompt": t["prompt"],
+                "answer": t["answer"],
+                "table_headers": vd.get("headers") or [],
+                "table_rows": vd.get("rows") or [],
+                "sources": t.get("sources") or [],
+            }
+        )
+    pdf_bytes = build_conversation_pdf(
+        title="Supply-Chain AI Workbench — Verified Decision Report",
+        session_id=session_id,
+        turns=pdf_turns,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="supply-chain-session-report.pdf"'},
+    )
+
+
+@app.post("/api/v1/costing/batch")
+async def api_v1_costing_batch(
+    request: Request,
+    file: UploadFile = File(...),
+    principal: Principal = Depends(require_scope("costing:estimate")),
+) -> Dict[str, Any]:
+    raw = await file.read(MAX_BATCH_CSV_BYTES + 1)
+    if len(raw) > MAX_BATCH_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV upload exceeds 1 MB limit.")
+    try:
+        up_df = pd.read_csv(io.BytesIO(raw))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid CSV file.")
+    rows = _score_bom_dataframe(up_df)
+    _store.record_audit(
+        request_id=getattr(request.state, "request_id", ""),
+        user_id=principal.user_id,
+        role=principal.role.value,
+        action="costing_batch",
+        resource="/api/v1/costing/batch",
+        status="ok",
+        detail=f"rows={len(rows)}",
+    )
+    return {"rows": rows}
+
+
+@app.get("/api/v1/costing/sample")
+def api_v1_costing_sample(
+    principal: Principal = Depends(require_scope("costing:estimate")),
+) -> Dict[str, Any]:
+    path = TEMPLATES_DIR / "garment_bom_template.csv"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Sample BOM CSV not found.")
+    return {"rows": _score_bom_dataframe(pd.read_csv(path)), "source": "garment_bom_template.csv"}
+
+
+@app.post("/api/v1/allocation/optimize")
+def api_v1_allocation_optimize(
+    req: AllocationOptimizeRequest,
+    request: Request,
+    principal: Principal = Depends(require_scope("allocation:optimize")),
+) -> Dict[str, Any]:
+    if req.network_name not in NETWORK_STORE_PROFILES:
+        raise HTTPException(status_code=400, detail="Unknown retail network.")
+    alloc_req = _build_allocation_request_from_args(
+        {
+            "network_name": req.network_name,
+            "supply_factor": req.supply_factor,
+            "min_presentation_per_store_size": req.min_presentation_per_store_size,
+        },
+        scenario_id="V1-LP-01",
+    )
+    resp = _orch.handle_allocation_request(user=principal.to_user_context(), req=alloc_req)
+    _store.record_audit(
+        request_id=getattr(request.state, "request_id", ""),
+        user_id=principal.user_id,
+        role=principal.role.value,
+        action="allocation_optimize",
+        resource="/api/v1/allocation/optimize",
+        status=resp.status.value,
+    )
+    return {"status": resp.status.value, "payload": resp.raw_tool_payload, "summary": resp.narrative_summary}
+
+
+@app.get("/api/v1/templates/{filename}")
+def api_v1_download_template(
+    filename: str,
+    principal: Principal = Depends(get_current_principal),
+) -> FileResponse:
+    if filename not in ALLOWED_TEMPLATES:
+        raise HTTPException(status_code=404, detail="Template not found.")
+    path = TEMPLATES_DIR / filename
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Template file missing on disk.")
+    return FileResponse(path, media_type=ALLOWED_TEMPLATES[filename], filename=filename)
+
+
+# --- Admin Plane (`admin:audit` scope strictly required) ---
+
+
+@app.get("/api/v1/admin/benchmarks")
+def api_v1_admin_benchmarks(
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, Any]:
+    return api_benchmarks()
+
+
+@app.get("/api/v1/admin/traces")
+def api_v1_admin_traces(
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, Any]:
+    return api_traces()
+
+
+@app.get("/api/v1/admin/traces/{trace_id}")
+def api_v1_admin_trace_detail(
+    trace_id: str,
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, Any]:
+    return api_trace_detail(trace_id)
+
+
+@app.delete("/api/v1/admin/traces")
+def api_v1_admin_clear_traces(
+    request: Request,
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, bool]:
+    clear_trace_log()
+    _store.record_audit(
+        request_id=getattr(request.state, "request_id", ""),
+        user_id=principal.user_id,
+        role=principal.role.value,
+        action="clear_traces",
+        resource="/api/v1/admin/traces",
+        status="ok",
+    )
+    return {"cleared": True}
+
+
+@app.get("/api/v1/admin/audit-log")
+def api_v1_admin_audit_log(
+    limit: int = 100,
+    principal: Principal = Depends(require_scope("admin:audit")),
+) -> Dict[str, Any]:
+    return {"events": _store.list_audit_events(limit=limit)}
 
 
 if __name__ == "__main__":
