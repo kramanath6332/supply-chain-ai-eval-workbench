@@ -861,6 +861,32 @@ pre.json-view {
   user-select: none;
 }
 .a2ui-inspector pre { margin-top: 6px; }
+.a2ui-select-field,
+.a2ui-slider-field,
+.a2ui-upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.a2ui-slider-field { flex: 1 1 180px; }
+.a2ui-slider-field input[type="range"] { width: 100%; accent-color: var(--ink); }
+.a2ui-upload-field input[type="file"] { font-size: 12px; }
+.a2ui-btn { align-self: flex-end; }
+.a2ui-status-note {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+}
+.a2ui-status-note.bad {
+  background: var(--rose-soft);
+  border-color: #fecdd3;
+  color: var(--rose);
+}
 
 @media (max-width: 760px) {
   .topbar { grid-template-columns: auto 1fr auto; padding: 0 12px; }

@@ -7,6 +7,10 @@
     "Text",
     "Badge",
     "CheckBox",
+    "Slider",
+    "ChoicePicker",
+    "Button",
+    "FileUpload",
     "Divider",
     "MetricTile",
     "DataTable",
@@ -175,7 +179,6 @@
       if (dObs) parts.push(`<path d="${dObs}" fill="none" stroke="#64748b" stroke-width="1.9" stroke-linejoin="round" />`);
       legend.push(`<span class="a2ui-leg"><i style="background:#64748b"></i>Observed POS (W1–W48)</span>`);
 
-      // Stockout markers on history weeks
       for (let i = 0; i < pts.length; i++) {
         if (pts[i].phase === "history" && Number(pts[i].stockout_events || 0) > 0 && pts[i].observed_sales != null) {
           parts.push(
@@ -224,36 +227,57 @@
       </div>`;
   }
 
-  function renderSurface(container, messages) {
-    if (!container || !Array.isArray(messages) || !messages.length) return;
+  function renderSurface(container, initialMessages, handlers = {}) {
+    if (!container || !Array.isArray(initialMessages) || !initialMessages.length) return null;
 
     let surfaceId = null;
     let dataModel = {};
     let compList = [];
+    let historyMessages = [];
+    let statusBanner = "";
+    let statusTone = "neutral";
 
-    for (const msg of messages) {
-      if (!msg || msg.version !== A2UI_VERSION) continue;
-      if (msg.createSurface) {
-        surfaceId = msg.createSurface.surfaceId;
-      } else if (msg.updateDataModel) {
-        if (!surfaceId || msg.updateDataModel.surfaceId === surfaceId) {
-          const p = msg.updateDataModel.path || "/";
-          if (p === "/") dataModel = JSON.parse(JSON.stringify(msg.updateDataModel.value || {}));
-          else setByPointer(dataModel, p, msg.updateDataModel.value);
+    function ingest(messages) {
+      for (const msg of messages || []) {
+        if (!msg || msg.version !== A2UI_VERSION) continue;
+        historyMessages.push(msg);
+        if (msg.createSurface) {
+          surfaceId = msg.createSurface.surfaceId;
+        } else if (msg.updateDataModel) {
+          if (!surfaceId || msg.updateDataModel.surfaceId === surfaceId) {
+            const p = msg.updateDataModel.path || "/";
+            if (p === "/") dataModel = JSON.parse(JSON.stringify(msg.updateDataModel.value || {}));
+            else setByPointer(dataModel, p, JSON.parse(JSON.stringify(msg.updateDataModel.value)));
+          }
+        } else if (msg.updateComponents) {
+          if (!surfaceId || msg.updateComponents.surfaceId === surfaceId) {
+            compList = (msg.updateComponents.components || []).filter(
+              (c) => c && c.id && TRUSTED_CATALOG.has(c.component)
+            );
+          }
         }
-      } else if (msg.updateComponents) {
-        if (!surfaceId || msg.updateComponents.surfaceId === surfaceId) {
-          compList = (msg.updateComponents.components || []).filter(
-            (c) => c && c.id && TRUSTED_CATALOG.has(c.component)
-          );
-        }
+      }
+      if (historyMessages.length > 16) {
+        historyMessages = historyMessages.slice(-16);
       }
     }
 
-    if (!compList.length) return;
-    const compMap = new Map(compList.map((c) => [c.id, c]));
+    const surfaceApi = {
+      getSurfaceId: () => surfaceId,
+      getDataModel: () => dataModel,
+      applyMessages: (msgs) => {
+        statusBanner = "";
+        ingest(msgs);
+        draw();
+      },
+      setStatus: (msg, tone = "neutral") => {
+        statusBanner = String(msg || "");
+        statusTone = tone;
+        draw();
+      },
+    };
 
-    function buildNode(id) {
+    function buildNode(id, compMap) {
       const def = compMap.get(id);
       if (!def) return null;
       const props = def.properties || {};
@@ -263,8 +287,14 @@
           const el = document.createElement("div");
           el.className = "a2ui-card";
           for (const cid of props.children || []) {
-            const child = buildNode(cid);
+            const child = buildNode(cid, compMap);
             if (child) el.appendChild(child);
+          }
+          if (statusBanner) {
+            const note = document.createElement("div");
+            note.className = `a2ui-status-note ${esc(statusTone)}`;
+            note.textContent = statusBanner;
+            el.appendChild(note);
           }
           return el;
         }
@@ -272,7 +302,7 @@
           const el = document.createElement("div");
           el.className = "a2ui-col";
           for (const cid of props.children || []) {
-            const child = buildNode(cid);
+            const child = buildNode(cid, compMap);
             if (child) el.appendChild(child);
           }
           return el;
@@ -281,7 +311,7 @@
           const el = document.createElement("div");
           el.className = `a2ui-row${props.wrap ? " wrap" : ""}`;
           for (const cid of props.children || []) {
-            const child = buildNode(cid);
+            const child = buildNode(cid, compMap);
             if (child) el.appendChild(child);
           }
           return el;
@@ -333,10 +363,123 @@
           lbl.appendChild(span);
           return lbl;
         }
+        case "ChoicePicker": {
+          const ptr = props.value && typeof props.value === "object" ? props.value.path : null;
+          const curVal = String(resolveProp(props.value, dataModel) ?? "");
+          const wrap = document.createElement("label");
+          wrap.className = "a2ui-select-field";
+          const lbl = document.createElement("span");
+          lbl.textContent = String(props.label || "");
+          const sel = document.createElement("select");
+          sel.className = "btn-ghost";
+          for (const opt of props.options || []) {
+            const o = document.createElement("option");
+            o.value = String(opt.value ?? "");
+            o.textContent = String(opt.label ?? opt.value ?? "");
+            if (o.value === curVal) o.selected = true;
+            sel.appendChild(o);
+          }
+          sel.addEventListener("change", () => {
+            if (ptr) setByPointer(dataModel, ptr, sel.value);
+          });
+          wrap.appendChild(lbl);
+          wrap.appendChild(sel);
+          return wrap;
+        }
+        case "Slider": {
+          const ptr = props.value && typeof props.value === "object" ? props.value.path : null;
+          const curVal = Number(resolveProp(props.value, dataModel) ?? props.min ?? 0);
+          const unit = String(props.unit || "");
+          const wrap = document.createElement("label");
+          wrap.className = "a2ui-slider-field";
+          const top = document.createElement("span");
+          const valStrong = document.createElement("strong");
+          valStrong.textContent = `${curVal}${unit}`;
+          top.textContent = `${props.label || ""}: `;
+          top.appendChild(valStrong);
+          const inp = document.createElement("input");
+          inp.type = "range";
+          inp.min = String(props.min ?? 0);
+          inp.max = String(props.max ?? 100);
+          inp.step = String(props.step ?? 1);
+          inp.value = String(curVal);
+          inp.addEventListener("input", () => {
+            const num = Number(inp.value);
+            valStrong.textContent = `${num}${unit}`;
+            if (ptr) setByPointer(dataModel, ptr, num);
+          });
+          wrap.appendChild(top);
+          wrap.appendChild(inp);
+          return wrap;
+        }
+        case "Button": {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `a2ui-btn ${props.variant === "primary" ? "btn-primary" : "btn-ghost"}`;
+          btn.textContent = String(props.label || "Run");
+          btn.addEventListener("click", async () => {
+            if (typeof handlers.onAction !== "function") return;
+            const context = {};
+            for (const p of props.contextPaths || []) {
+              const key = String(p).split("/").filter(Boolean).pop();
+              if (key) context[key] = getByPointer(dataModel, p);
+            }
+            btn.disabled = true;
+            const prevText = btn.textContent;
+            btn.textContent = "Working...";
+            try {
+              await handlers.onAction(
+                {
+                  surfaceId,
+                  name: String(props.action || ""),
+                  sourceComponentId: id,
+                  context,
+                },
+                surfaceApi
+              );
+            } finally {
+              btn.disabled = false;
+              if (btn.isConnected) btn.textContent = prevText;
+            }
+          });
+          return btn;
+        }
+        case "FileUpload": {
+          const wrap = document.createElement("label");
+          wrap.className = "a2ui-upload-field";
+          const lbl = document.createElement("span");
+          lbl.textContent = String(props.label || "Upload file");
+          const inp = document.createElement("input");
+          inp.type = "file";
+          if (props.accept) inp.accept = String(props.accept);
+          inp.addEventListener("change", async () => {
+            const file = inp.files?.[0];
+            if (!file || typeof handlers.onUpload !== "function") return;
+            await handlers.onUpload(
+              {
+                surfaceId,
+                action: String(props.action || ""),
+                sourceComponentId: id,
+                file,
+              },
+              surfaceApi
+            );
+          });
+          wrap.appendChild(lbl);
+          wrap.appendChild(inp);
+          return wrap;
+        }
         case "DataTable": {
           const headers = resolveProp(props.headers, dataModel) || [];
           const rows = resolveProp(props.rows, dataModel) || [];
           const hiIdx = resolveProp(props.highlightRow, dataModel);
+          if (!rows.length) {
+            const empty = document.createElement("div");
+            empty.className = "muted";
+            empty.style.fontSize = "12px";
+            empty.textContent = "No rows yet.";
+            return empty;
+          }
           const wrap = document.createElement("div");
           wrap.className = "table-wrap";
           const thead = `<thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>`;
@@ -382,18 +525,22 @@
 
     function draw() {
       container.innerHTML = "";
-      const rootNode = compMap.has("root") ? buildNode("root") : buildNode(compList[0].id);
+      if (!compList.length) return;
+      const compMap = new Map(compList.map((c) => [c.id, c]));
+      const rootNode = compMap.has("root") ? buildNode("root", compMap) : buildNode(compList[0].id, compMap);
       if (rootNode) container.appendChild(rootNode);
 
       const inspector = document.createElement("details");
       inspector.className = "a2ui-inspector";
       inspector.innerHTML =
         `<summary>A2UI v1.0 surface JSON (${compList.length} trusted components)</summary>` +
-        `<pre class="json-view">${esc(JSON.stringify(messages, null, 2))}</pre>`;
+        `<pre class="json-view">${esc(JSON.stringify(historyMessages, null, 2))}</pre>`;
       container.appendChild(inspector);
     }
 
+    ingest(initialMessages);
     draw();
+    return surfaceApi;
   }
 
   window.A2UIRenderer = {

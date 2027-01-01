@@ -183,6 +183,7 @@ _TOOL_GUIDE_LINES: Dict[str, str] = {
     "get_agent_capabilities_and_model_card": "`get_agent_capabilities_and_model_card`: Live System & Model Card (public data sources, ML models, limitations, and guardrails).",
     "get_us_supply_chain_macro_context": "`get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/OEWS wages & UCI #597 macro statistics.",
     "get_demand_forecast_timeseries": "`get_demand_forecast_timeseries(series_type, network_name, store_id, size, include_actuals, months)`: Generates an interactive A2UI v1.0 time-series graph automatically in the UI! Use `series_type='store_forecast'` for 56-week store/network ML demand forecast (Weeks 49–56 out-of-time holdout + optional `include_actuals=True` overlay when the user asks to see real/actual values), OR `series_type='census_macro'` for 100% real U.S. Census MRTS monthly apparel retail sales ($M). Never include raw JSON or chart code blocks in your text reply.",
+    "open_batch_bom_scorer": "`open_batch_bom_scorer(score_sample_now)`: Opens an interactive A2UI v1.0 private BOM CSV uploader & batch scorer directly inside the conversation (`Score Sample BOM`, `Download CSV Template`, `FileUpload`, and live scored table). Set `score_sample_now=True` if the user asks to score the sample BOM right away.",
     "search_live_trade_and_tariffs": "`search_live_trade_and_tariffs(query)`: Privacy-screened live lookup across official USITC HTS, Federal Register, and public news for current U.S. apparel tariff rates and port advisories. Cite titles/URLs cleanly in plain English.",
     "report_insufficient_role_permissions": "`report_insufficient_role_permissions(requested_action, required_role)`: Call this IMMEDIATELY when the user asks for an operational action (garment costing, reshoring/breakeven, cost-reduction levers, or store inventory allocation) that their current role is NOT permitted to perform — NEVER say a feature is unavailable.",
 }
@@ -225,6 +226,7 @@ def _build_planner_instruction(user: UserContext, allowed_tool_names: List[str])
         "   - Never ask 'please approve the analysis to proceed' before running read-only analytics.\n"
         "   - ONLY leave fields as None in `estimate_garment_landed_cost` when the user explicitly says they do NOT know specs for an exact quote. NEVER call `get_standard_garment_spec` when the user asks for an *exact* quote and states GSM, trim count, or order quantity are unknown — pass `None` straight to `estimate_garment_landed_cost` so it abstains safely.\n"
         "   - When the user asks for a forecast graph, time series, weekly demand curve, holdout accuracy, actual vs. forecast values, or real U.S. Census retail sales trend, IMMEDIATELY call `get_demand_forecast_timeseries` (set `include_actuals=True` if they ask for real/actual values).\n"
+        "   - When the user asks to upload a BOM CSV, batch-score multiple garment styles, or score the sample BOM template, IMMEDIATELY call `open_batch_bom_scorer`.\n"
         "3. MULTI-STEP EXECUTION: For multi-region comparisons, estimate each region, observe all results, include every requested region, and name the lowest-cost option accurately.\n"
         "4. NEVER DO MATH OR GUESS PRICES: Quote every dollar figure, percentage, and unit count VERBATIM from verified results or prior structured session context. When asked where numbers came from, cite the official public U.S. data sources (`USITC HTS Ch. 61/62`, `U.S. BLS OEWS/PPI`, `U.S. Census MRTS`, `UCI #597`) and note clearly that component-level BOM/store layers are modeled on top of those public baselines.\n"
         "5. CAPABILITIES: When asked what you can help with, what data backs your numbers, or about guardrails, call `get_agent_capabilities_and_model_card` first.\n"
@@ -607,7 +609,7 @@ _INTERNAL_MECHANICS_RE = re.compile(
     r"get_standard_garment_spec|estimate_garment_landed_cost|analyze_cost_reduction_options|"
     r"analyze_reshoring_breakeven_and_split|optimize_store_allocation|"
     r"get_agent_capabilities_and_model_card|get_us_supply_chain_macro_context|"
-    r"search_live_trade_and_tariffs|report_insufficient_role_permissions|get_demand_forecast_timeseries|"
+    r"search_live_trade_and_tariffs|report_insufficient_role_permissions|get_demand_forecast_timeseries|open_batch_bom_scorer|"
     r"ZeroTrustSecurityGateAgent|ExecutiveRefinerAgent|SupplyChainCoordinatorAgent|"
     r"IndependentNumericalCriticAgent|LoopAgent|SequentialAgent|Google\s+ADK|LiteLLM|"
     r"tier1_asia|tier2_asia|near_shore_latam|domestic_us|northeast_apparel|sunbelt_athleisure|"
@@ -646,6 +648,8 @@ def _friendly_tool_start(tname: str, args: Dict[str, Any]) -> str:
         return "Checking U.S. Census and BLS benchmarks..."
     if tname == "get_demand_forecast_timeseries":
         return "Building interactive time-series forecast chart..."
+    if tname == "open_batch_bom_scorer":
+        return "Preparing interactive batch BOM CSV scorer..."
     if tname == "search_live_trade_and_tariffs":
         return "Searching live public trade & USITC tariff sources..."
     return "Running analysis..."
@@ -685,6 +689,9 @@ def _friendly_tool_done(tname: str, args: Dict[str, Any], resp: Dict[str, Any]) 
         if (resp or {}).get("series_type") == "census_macro":
             return f"Loaded {len((resp or {}).get('points') or [])}-month real U.S. Census MRTS series"
         return f"Generated 56-week ML forecast chart (WAPE {(resp or {}).get('holdout_wape_pct')}%)"
+    if tname == "open_batch_bom_scorer":
+        n = len((resp or {}).get("rows") or [])
+        return f"Scored {n} sample BOM style(s)" if n else "Interactive BOM CSV uploader ready"
     if tname == "search_live_trade_and_tariffs":
         if resp.get("status") == "offline":
             return "Live web search unavailable; using built-in U.S. schedules"
@@ -1228,6 +1235,13 @@ def _format_plain_english_failsafe_summary(approved_runs: List[Dict[str, Any]]) 
                     f"(holdout WAPE {tp.get('holdout_wape_pct')}%, forecast {float(tp.get('total_forecast_units_8wk') or 0):,.0f} units vs. "
                     f"{float(tp.get('total_actual_units_8wk') or 0):,.0f} actual units)."
                 )
+        elif r["tool"] == "open_batch_bom_scorer" and r.get("payload"):
+            cnt = len((r["payload"].get("rows") or []))
+            parts.append(
+                f"Scored {cnt} garment styles from the sample BOM template below."
+                if cnt
+                else "Your private batch BOM scorer is ready below — upload your own CSV (up to 50 styles) or click Score Sample BOM."
+            )
         elif r["tool"] != "estimate_garment_landed_cost" and r.get("narrative_summary"):
             parts.append(r["narrative_summary"])
     return "\n".join(parts).strip() or "Verified results are shown in the summary above."
@@ -1244,8 +1258,8 @@ def _validate_multi_tool_narrative(
     if _contains_internal_jargon(candidate_text):
         jargon_fail.append("Response leaked internal system or tool terminology.")
 
-    if len(approved_runs) == 1 and approved_runs[0]["tool"] == "get_demand_forecast_timeseries":
-        # Time-series chart turns primarily cite unit counts, percentages, and optional Census $M values
+    if len(approved_runs) == 1 and approved_runs[0]["tool"] in ("get_demand_forecast_timeseries", "open_batch_bom_scorer"):
+        # Interactive A2UI chart / BOM uploader surfaces may have zero dollar figures in prose
         return len(jargon_fail) == 0, jargon_fail
 
     if len(approved_runs) == 1 and approved_runs[0]["tool"] in ("estimate_garment_landed_cost", "optimize_store_allocation"):
@@ -2004,6 +2018,7 @@ class ADKSupplyChainAgentRunner:
             "get_agent_capabilities_and_model_card": None,
             "get_us_supply_chain_macro_context": None,
             "get_demand_forecast_timeseries": None,
+            "open_batch_bom_scorer": "costing:estimate",
             "search_live_trade_and_tariffs": None,
             "report_insufficient_role_permissions": None,
         }
@@ -2282,6 +2297,68 @@ class ADKSupplyChainAgentRunner:
                 }
             )
             return payload
+
+        # --- TOOL 1D: INTERACTIVE BATCH BOM CSV SCORER ---
+        def open_batch_bom_scorer(score_sample_now: bool = False) -> Dict[str, Any]:
+            """Open an interactive A2UI v1.0 private BOM CSV uploader & batch scorer directly inside
+            the chat thread. Set `score_sample_now=True` to pre-score the 4 sample template styles.
+            """
+            rows: List[Dict[str, Any]] = []
+            if score_sample_now:
+                import csv as _csv
+                tmpl_path = ROOT / "templates" / "garment_bom_template.csv"
+                if tmpl_path.exists():
+                    with tmpl_path.open("r", encoding="utf-8", newline="") as fh:
+                        for row in _csv.DictReader(fh):
+                            sid_val = str(row.get("style_id") or "BOM-ROW")
+                            sp = _build_costing_spec_from_args(row, style_id=sid_val)
+                            r_out = orch.handle_costing_request(user=user, spec=sp)
+                            if r_out.status == DecisionStatus.APPROVED_FOR_HUMAN_REVIEW and r_out.raw_tool_payload:
+                                p = r_out.raw_tool_payload
+                                if vault is not None and sp.construction_region:
+                                    try:
+                                        vault.record_cost_estimate(
+                                            style_id=sid_val,
+                                            region_code=sp.construction_region,
+                                            hts_code=str(p.get("hts_code") or ""),
+                                            spec=row,
+                                            payload=p,
+                                            created_by=user.user_id,
+                                            record_source="agent_batch_bom_sample",
+                                        )
+                                    except Exception:
+                                        pass
+                                rows.append(
+                                    {
+                                        "style_id": sid_val,
+                                        "region": sp.construction_region,
+                                        "landed_usd": p.get("point_estimate_usd"),
+                                        "p10_usd": p.get("lower_bound_p10_usd"),
+                                        "p90_usd": p.get("upper_bound_p90_usd"),
+                                        "tariff_pct": p.get("effective_tariff_pct"),
+                                        "usa_usd": p.get("domestic_us_comparison_usd"),
+                                    }
+                                )
+            payload = {"rows": rows, "sample_scored": bool(rows)}
+            summary = (
+                f"Scored {len(rows)} garment styles from the sample BOM template."
+                if rows
+                else "Interactive BOM CSV uploader ready."
+            )
+            bus["last_tool_name"] = "open_batch_bom_scorer"
+            bus["last_tool_args"] = {"score_sample_now": bool(score_sample_now)}
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            bus["all_tool_runs"].append(
+                {
+                    "tool": "open_batch_bom_scorer",
+                    "args": {"score_sample_now": bool(score_sample_now)},
+                    "status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value,
+                    "payload": payload,
+                    "narrative_summary": summary,
+                    "failures": [],
+                }
+            )
+            return {"status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value, "rows": rows, "message": summary}
 
         # --- TOOL 2: STORE-SIZE DEMAND & LP ALLOCATION OPTIMIZER ---
         def optimize_store_allocation(
@@ -2617,6 +2694,7 @@ class ADKSupplyChainAgentRunner:
                     estimate_garment_landed_cost,
                     analyze_cost_reduction_options,
                     analyze_reshoring_breakeven_and_split,
+                    open_batch_bom_scorer,
                 ]
             )
         if can_alloc:

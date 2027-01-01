@@ -720,3 +720,155 @@ def test_a2ui_v1_protocol_timeseries_analogs_leadtime_and_failfast():
     assert r_js.status_code == 200
     assert "TRUSTED_CATALOG" in r_js.text
     assert "TimeSeriesChart" in r_js.text
+
+
+def test_pure_agentic_a2ui_builders_and_bidirectional_user_actions(isolated_store):
+    from src.a2ui import (
+        build_batch_bom_a2ui,
+        build_capabilities_a2ui,
+        build_cost_reduction_a2ui,
+        build_reshoring_split_a2ui,
+        validate_a2ui_messages,
+    )
+
+    # 1. All 4 new A2UI builders produce strictly valid Trusted Catalog envelopes
+    validate_a2ui_messages(
+        build_cost_reduction_a2ui(
+            "s-cr",
+            {
+                "baseline_region": "domestic_us",
+                "baseline_landed_usd": 64.86,
+                "baseline_labor_usd": 40.35,
+                "order_volume_units": 5000,
+                "levers": [
+                    {
+                        "lever_name": "Simplify stitch & seam construction",
+                        "new_labor_usd": 36.12,
+                        "new_landed_usd": 59.52,
+                        "landed_savings_usd": 5.34,
+                        "total_order_savings_usd": 26700.0,
+                    }
+                ],
+            },
+        )
+    )
+    validate_a2ui_messages(
+        build_reshoring_split_a2ui(
+            "s-rs",
+            [
+                {
+                    "payload": {
+                        "primary_region": "tier1_asia",
+                        "primary_region_label": "Asia (Tier 1)",
+                        "secondary_region": "domestic_us",
+                        "secondary_region_label": "Made in USA",
+                        "primary_share_pct": 50.0,
+                        "secondary_share_pct": 50.0,
+                        "order_volume_units": 10000,
+                        "primary_unit_cost_usd": 23.63,
+                        "secondary_unit_cost_usd": 26.82,
+                        "domestic_us_unit_cost_usd": 26.82,
+                        "blended_unit_cost_usd": 25.23,
+                        "primary_total_order_usd": 236300.0,
+                        "secondary_total_order_usd": 268200.0,
+                        "blended_total_order_usd": 252300.0,
+                        "delta_vs_100pct_primary_usd": 1.60,
+                        "breakeven_additional_tariff_pct": 19.3,
+                        "breakeven_total_effective_tariff_pct": 51.3,
+                    }
+                }
+            ],
+        )
+    )
+    validate_a2ui_messages(
+        build_capabilities_a2ui(
+            "s-cap",
+            {"what_i_can_do": ["Estimate costs"], "what_i_refuse_to_do": ["No POs"]},
+        )
+    )
+    validate_a2ui_messages(build_batch_bom_a2ui("s-bom", initial_rows=[]))
+
+    client = TestClient(server.app)
+
+    # 2. Static User dashboard tabs are completely removed
+    r_idx = client.get("/")
+    assert r_idx.status_code == 200
+    assert "user-pane-batch" not in r_idx.text
+    assert "user-pane-lp" not in r_idx.text
+    assert "data-umode" not in r_idx.text
+    assert "a2ui_renderer.js" in r_idx.text
+
+    # 3. Bidirectional POST /api/v1/a2ui/action RBAC & live execution
+    h_des = _auth_header(UserRole.DESIGNER, "a2ui-des")
+    h_ip = _auth_header(UserRole.INVENTORY_PLANNER, "a2ui-ip")
+
+    # Designer cannot re-optimize allocation
+    r_deny_lp = client.post(
+        "/api/v1/a2ui/action",
+        json={
+            "version": "1.0",
+            "userAction": {
+                "surfaceId": "surf-lp-1",
+                "name": "reoptimize_allocation",
+                "sourceComponentId": "ctl_btn",
+                "context": {"networkName": "northeast_apparel", "shortagePct": 30},
+            },
+        },
+        headers=h_des,
+    )
+    assert r_deny_lp.status_code == 403
+
+    # Inventory Planner can re-optimize allocation in-place
+    r_ok_lp = client.post(
+        "/api/v1/a2ui/action",
+        json={
+            "version": "1.0",
+            "userAction": {
+                "surfaceId": "surf-lp-1",
+                "name": "reoptimize_allocation",
+                "sourceComponentId": "ctl_btn",
+                "context": {"networkName": "northeast_apparel", "shortagePct": 30},
+            },
+        },
+        headers=h_ip,
+    )
+    assert r_ok_lp.status_code == 200
+    lp_msgs = r_ok_lp.json()["a2ui_messages"]
+    validate_a2ui_messages(lp_msgs)
+    assert lp_msgs[0]["updateDataModel"]["value"]["controls"]["shortagePct"] == 30
+    assert isolated_store.vault.get_vault_summary()["links"]["lnk_network_allocation"] >= 1
+
+    # Inventory Planner cannot run sample BOM scoring
+    r_deny_bom = client.post(
+        "/api/v1/a2ui/action",
+        json={
+            "version": "1.0",
+            "userAction": {
+                "surfaceId": "surf-bom-1",
+                "name": "score_sample_bom",
+                "sourceComponentId": "btn_sample",
+                "context": {},
+            },
+        },
+        headers=h_ip,
+    )
+    assert r_deny_bom.status_code == 403
+
+    # Designer can score sample BOM in-place
+    r_ok_bom = client.post(
+        "/api/v1/a2ui/action",
+        json={
+            "version": "1.0",
+            "userAction": {
+                "surfaceId": "surf-bom-1",
+                "name": "score_sample_bom",
+                "sourceComponentId": "btn_sample",
+                "context": {},
+            },
+        },
+        headers=h_des,
+    )
+    assert r_ok_bom.status_code == 200
+    bom_msgs = r_ok_bom.json()["a2ui_messages"]
+    validate_a2ui_messages(bom_msgs)
+    assert len(bom_msgs[0]["updateDataModel"]["value"]["rows"]) == 4
