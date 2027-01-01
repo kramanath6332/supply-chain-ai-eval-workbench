@@ -551,11 +551,17 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
     sample_fr = {
         "results": [
             {
+                "title": "Implementation of Additional Sanctions Against Russia and Belarus Under the Export Administration Regulations",
+                "html_url": "https://www.federalregister.gov/documents/2023/05/23/sanctions",
+                "publication_date": "2023-05-23",
+                "abstract": "Sanctions notice.",
+            },
+            {
                 "title": "Apparel Tariff Notice 2026",
                 "html_url": "https://www.federalregister.gov/documents/2026/12/14/test",
                 "publication_date": "2026-12-14",
                 "abstract": "Duty-free apparel import limitation update.",
-            }
+            },
         ]
     }
     sample_rss = (

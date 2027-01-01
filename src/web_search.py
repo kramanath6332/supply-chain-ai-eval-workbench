@@ -184,13 +184,20 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> 
     return out
 
 
+_IRRELEVANT_FR_RE = re.compile(
+    r"(?i)\b(russia|belarus|oligarch|export administration regulations|sanctions)\b"
+)
+
+
 def _fetch_federal_register(query: str, max_results: int = 3, timeout: float = 6.0) -> List[Dict[str, str]]:
     term = _simplify_search_term(query, max_words=4)
     low = term.lower()
     is_apparel_trade = any(
         k in low for k in ("apparel", "outerwear", "garment", "textile", "hoodie", "sweatshirt", "fleece", "shirt", "jacket", "legging", "coat", "tariff", "hts")
     )
+    wants_sanctions = bool(_IRRELEVANT_FR_RE.search(query or ""))
     urls: List[str] = []
+    per_page = max(8, max_results)
     if is_apparel_trade:
         agency_params = (
             "&conditions[agencies][]=international-trade-commission"
@@ -198,32 +205,36 @@ def _fetch_federal_register(query: str, max_results: int = 3, timeout: float = 6
             "&conditions[agencies][]=customs-and-border-protection"
         )
         urls.append(
-            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={per_page}"
             f"&conditions[term]={urllib.parse.quote('Harmonized Tariff apparel')}{agency_params}"
         )
         urls.append(
-            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
-            f"&conditions[term]={urllib.parse.quote('apparel tariff')}"
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={per_page}"
+            f"&conditions[term]={urllib.parse.quote('textile apparel')}{agency_params}"
         )
     else:
         urls.append(
-            f"https://www.federalregister.gov/api/v1/documents.json?per_page={max_results}"
+            f"https://www.federalregister.gov/api/v1/documents.json?per_page={per_page}"
             f"&conditions[term]={urllib.parse.quote(term)}"
         )
 
     out: List[Dict[str, str]] = []
+    seen: set[str] = set()
     for url in urls:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         docs = data.get("results") or []
-        for d in docs[:max_results]:
+        for d in docs:
             title = str(d.get("title") or "").strip()
             html_url = str(d.get("html_url") or "").strip()
-            if not title or not html_url:
+            if not title or not html_url or html_url in seen:
+                continue
+            abstract = str(d.get("abstract") or "").strip()
+            if not wants_sanctions and (_IRRELEVANT_FR_RE.search(title) or _IRRELEVANT_FR_RE.search(abstract)):
                 continue
             pub_date = str(d.get("publication_date") or "").strip()
-            abstract = str(d.get("abstract") or "").strip()
+            seen.add(html_url)
             out.append(
                 {
                     "title": title[:180],
@@ -233,6 +244,8 @@ def _fetch_federal_register(query: str, max_results: int = 3, timeout: float = 6
                     "source": "Federal Register",
                 }
             )
+            if len(out) >= max_results:
+                return out
         if out:
             break
     return out
