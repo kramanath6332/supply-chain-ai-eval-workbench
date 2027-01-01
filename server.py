@@ -28,9 +28,17 @@ from pydantic import BaseModel, ConfigDict
 from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_retail_network import NETWORK_STORE_PROFILES
 from src.a2ui import (
+    A2UI_VERSION,
     build_allocation_a2ui,
+    build_allocation_update_a2ui,
+    build_batch_bom_a2ui,
+    build_capabilities_a2ui,
+    build_cost_reduction_a2ui,
     build_costing_a2ui,
     build_forecast_timeseries_a2ui,
+    build_reshoring_split_a2ui,
+    format_batch_bom_table_rows,
+    validate_a2ui_messages,
 )
 from src.adk_agent import (
     ADKSupplyChainAgentRunner,
@@ -474,13 +482,17 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
 
 def _build_engine_badge_and_a2ui(turn_id: str, gov: Dict[str, Any]) -> tuple[Optional[str], List[Dict[str, Any]]]:
     all_payloads = gov.get("all_tool_payloads") or []
+    bom_run = next((r for r in all_payloads if r.get("tool") == "open_batch_bom_scorer" and r.get("payload") is not None), None)
     ts_run = next((r for r in all_payloads if r.get("tool") == "get_demand_forecast_timeseries" and r.get("payload")), None)
     costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
     lever_run = next((r for r in all_payloads if r.get("tool") == "analyze_cost_reduction_options" and (r.get("payload") or {}).get("levers")), None)
-    split_run = next((r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and r.get("payload")), None)
+    split_runs = [r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and r.get("payload")]
     alloc_run = next((r for r in all_payloads if r.get("tool") == "optimize_store_allocation" and r.get("payload")), None)
     surface_id = f"surf-{turn_id}"
 
+    if bom_run:
+        rows = list((bom_run["payload"] or {}).get("rows") or [])
+        return "Private Costing ML Ensemble · A2UI", build_batch_bom_a2ui(surface_id, initial_rows=rows)
     if ts_run:
         tp = ts_run["payload"]
         show_act = bool((ts_run.get("args") or {}).get("include_actuals", False))
@@ -492,23 +504,30 @@ def _build_engine_badge_and_a2ui(turn_id: str, gov: Dict[str, Any]) -> tuple[Opt
         return badge, build_forecast_timeseries_a2ui(surface_id, tp, show_actuals_default=show_act)
     if alloc_run:
         ap = alloc_run["payload"]
+        args = alloc_run.get("args") or {}
+        sf = args.get("supply_factor", ap.get("supply_factor", 0.75))
+        sh_pct = int(round((1.0 - float(sf if sf is not None else 0.75)) * 100))
+        net = str(args.get("network_name") or ap.get("network_name") or "northeast_apparel")
         return (
             "Demand ML Forecaster + HiGHS LP",
-            build_allocation_a2ui(surface_id, ap, ts_payload=ap.get("timeseries")),
-        )
-    if costing_runs and not lever_run and not split_run:
-        return (
-            "Costing Stacking ML Ensemble + USITC HTS",
-            build_costing_a2ui(surface_id, costing_runs),
+            build_allocation_a2ui(
+                surface_id,
+                ap,
+                ts_payload=ap.get("timeseries"),
+                network_name=net,
+                shortage_pct=sh_pct,
+            ),
         )
     if lever_run:
-        return "Counterfactual Costing ML Ensemble", []
-    if split_run:
-        return "Costing ML Ensemble + Tariff Breakeven", []
+        return "Counterfactual Costing ML Ensemble", build_cost_reduction_a2ui(surface_id, lever_run["payload"])
+    if split_runs:
+        return "Costing ML Ensemble + Tariff Breakeven", build_reshoring_split_a2ui(surface_id, split_runs)
+    if costing_runs:
+        return "Costing Stacking ML Ensemble + USITC HTS", build_costing_a2ui(surface_id, costing_runs)
     if gov.get("web_search_payload"):
         return "Live USITC Ch. 61/62 & Federal Register Search", []
     if gov.get("system_card_payload"):
-        return "Live System & Model Card", []
+        return "Live System & Model Card", build_capabilities_a2ui(surface_id, gov["system_card_payload"])
     return None, []
 
 
@@ -1315,6 +1334,131 @@ def api_v1_admin_audit_log(
     principal: Principal = Depends(require_scope("admin:audit")),
 ) -> Dict[str, Any]:
     return {"events": _store.list_audit_events(limit=limit)}
+
+
+class A2UIUserActionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    surfaceId: str
+    name: str
+    sourceComponentId: Optional[str] = None
+    context: Dict[str, Any] = {}
+
+
+class A2UIUserActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = A2UI_VERSION
+    userAction: A2UIUserActionBody
+
+
+@app.post("/api/v1/a2ui/action")
+def api_v1_a2ui_action(
+    req: A2UIUserActionRequest,
+    request: Request,
+    principal: Principal = Depends(get_current_principal),
+) -> Dict[str, Any]:
+    """Authenticated bidirectional A2UI v1.0 `userAction` dispatcher with strict RBAC."""
+    if req.version != A2UI_VERSION:
+        raise HTTPException(status_code=400, detail=f"Unsupported A2UI version: {req.version}")
+    act = req.userAction
+    sid = act.surfaceId
+    ctx = act.context or {}
+    req_id = getattr(request.state, "request_id", f"req-{uuid.uuid4().hex[:12]}")
+
+    if act.name == "reoptimize_allocation":
+        if "allocation:optimize" not in ROLE_SCOPE_MATRIX.get(principal.role, set()):
+            raise HTTPException(
+                status_code=403,
+                detail="Re-optimizing store allocation requires Inventory Planner or Admin access.",
+            )
+        net = str(ctx.get("networkName") or ctx.get("network_name") or "northeast_apparel")
+        if net not in NETWORK_STORE_PROFILES:
+            net = "northeast_apparel"
+        sh_pct = max(0, min(50, int(round(float(ctx.get("shortagePct") if ctx.get("shortagePct") is not None else 25)))))
+        sf = max(0.0, min(1.5, (100 - sh_pct) / 100.0))
+        alloc_req = _build_allocation_request_from_args(
+            {"network_name": net, "supply_factor": sf, "min_presentation_per_store_size": 2},
+            scenario_id="A2UI-LP-ACT",
+        )
+        resp = _orch.handle_allocation_request(user=principal.to_user_context(), req=alloc_req)
+        if resp.status.value != "approved_for_human_review" or not resp.raw_tool_payload:
+            raise HTTPException(status_code=400, detail=resp.narrative_summary)
+
+        from src.adk_agent import _extract_top_at_risk_stores
+        top_pairs, top_stores = _extract_top_at_risk_stores(resp.raw_tool_payload.get("allocations") or [], top_k=5)
+        ap_enriched = {
+            **resp.raw_tool_payload,
+            "top_at_risk_store_sizes": top_pairs,
+            "top_at_risk_stores": top_stores,
+        }
+        ts_payload = _orch.allocation_engine.get_demand_forecast_timeseries(network_name=net)
+        plan_bk = _store.vault.record_allocation_plan(
+            network_id=net,
+            supply_factor=sf,
+            payload=resp.raw_tool_payload,
+            created_by=principal.user_id,
+            record_source="a2ui_user_action",
+        )
+        _store.record_audit(
+            request_id=req_id,
+            user_id=principal.user_id,
+            role=principal.role.value,
+            action="a2ui_user_action",
+            resource=f"/api/v1/a2ui/action/{act.name}",
+            status="ok",
+            detail=f"net={net};shortage={sh_pct}%;plan_bk={plan_bk}",
+        )
+        updates = build_allocation_update_a2ui(
+            surface_id=sid,
+            alloc_payload=ap_enriched,
+            ts_payload=ts_payload,
+            network_name=net,
+            shortage_pct=sh_pct,
+        )
+        return {"a2ui_messages": updates}
+
+    if act.name == "score_sample_bom":
+        if "costing:estimate" not in ROLE_SCOPE_MATRIX.get(principal.role, set()):
+            raise HTTPException(
+                status_code=403,
+                detail="Batch BOM costing requires Designer, Sourcing Engineer, or Admin access.",
+            )
+        tmpl_path = TEMPLATES_DIR / "garment_bom_template.csv"
+        if not tmpl_path.exists():
+            raise HTTPException(status_code=404, detail="Sample BOM CSV not found.")
+        raw_rows = _score_bom_dataframe(
+            pd.read_csv(tmpl_path),
+            persist_vault=True,
+            created_by=principal.user_id,
+            record_source="a2ui_score_sample_bom",
+        )
+        _store.record_audit(
+            request_id=req_id,
+            user_id=principal.user_id,
+            role=principal.role.value,
+            action="a2ui_user_action",
+            resource=f"/api/v1/a2ui/action/{act.name}",
+            status="ok",
+            detail=f"rows={len(raw_rows)}",
+        )
+        table_rows = format_batch_bom_table_rows(raw_rows)
+        updates = [
+            {
+                "version": A2UI_VERSION,
+                "updateDataModel": {
+                    "surfaceId": sid,
+                    "path": "/batch",
+                    "value": {
+                        "headers": ["Style", "Region", "Landed / Unit", "80% Range", "Eff. Duty", "Made in USA"],
+                        "rows": table_rows,
+                        "statusNote": f"Scored {len(table_rows)} sample style(s) and persisted to Data Vault 2.0.",
+                    },
+                },
+            }
+        ]
+        validate_a2ui_messages(updates)
+        return {"a2ui_messages": updates}
+
+    raise HTTPException(status_code=400, detail=f"Unsupported A2UI action: {act.name}")
 
 
 @app.get("/api/v1/admin/data-vault/summary")
