@@ -659,18 +659,29 @@
             timerEl.textContent = "";
             detailsEl.removeAttribute("open");
 
+            const hasA2ui = Array.isArray(dto.a2ui_messages) && dto.a2ui_messages.length > 0;
+            const engineBadgeHtml = dto.engine_badge
+              ? `<span class="engine-badge">${esc(dto.engine_badge)}</span>`
+              : "";
+
             bodyEl.innerHTML = `
               <div style="display:flex;flex-direction:column;gap:12px;">
-                <span class="pill ${pill.cls}">${esc(pill.text)}</span>
+                <div class="badge-strip">
+                  <span class="pill ${pill.cls}">${esc(pill.text)}</span>
+                  ${engineBadgeHtml}
+                </div>
                 <div class="answer-text">${renderMarkdown(dto.answer || "")}</div>
                 ${renderSourcesFromDto(dto)}
-                ${renderVisualFromDto(dto)}
-                ${renderDetailsFromDto(dto)}
+                ${hasA2ui ? `<div class="a2ui-mount"></div>` : `${renderVisualFromDto(dto)}${renderDetailsFromDto(dto)}`}
                 <div class="msg-footer">
                   <span>Role: ${esc(dto.role_label || roleLabel(state.userRole))}</span>
                 </div>
               </div>
             `;
+            if (hasA2ui && window.A2UIRenderer) {
+              const mountEl = $(".a2ui-mount", bodyEl);
+              window.A2UIRenderer.renderSurface(mountEl, dto.a2ui_messages);
+            }
             const vd = dto.visual_data || {};
             state.conversation.push({
               timestamp: new Date().toLocaleString(),

@@ -207,3 +207,38 @@ def get_public_data_provenance_summary() -> Dict:
             "categories_covered": 6,
         },
     }
+
+
+def get_census_mrts_monthly_series(last_n_months: int = 24) -> Dict:
+    """Return 100% real U.S. Census Bureau MRTS NAICS 448 monthly sales & inventory series."""
+    n = max(6, min(int(last_n_months or 24), 60))
+    path = PUBLIC_DIR / "census_mrts_naics448.csv"
+    df = pd.read_csv(path)
+    df["observation_date"] = pd.to_datetime(df["observation_date"])
+    df = df.sort_values("observation_date").tail(n).reset_index(drop=True)
+    cal = load_census_retail_calibration()
+    points: List[Dict] = []
+    for _, row in df.iterrows():
+        dt_str = row["observation_date"].strftime("%Y-%m")
+        sales = float(row["naics_448_sales_nsa_musd"])
+        inv = float(row["naics_448_inventories_sa_musd"]) if "naics_448_inventories_sa_musd" in df.columns and pd.notna(row["naics_448_inventories_sa_musd"]) else None
+        points.append(
+            {
+                "label": dt_str,
+                "date": dt_str,
+                "actual_sales_musd": round(sales, 1),
+                "inventories_musd": round(inv, 1) if inv is not None else None,
+            }
+        )
+    return {
+        "series_type": "census_macro",
+        "title": "U.S. Census Bureau MRTS — Clothing & Accessories Retail Sales (NAICS 448)",
+        "source": "100% Real Public Federal Data (U.S. Census Bureau / FRED MRTSSM448USN)",
+        "unit": "$M USD",
+        "months_count": len(points),
+        "points": points,
+        "latest_sales_musd": points[-1]["actual_sales_musd"] if points else cal.latest_sales_musd,
+        "latest_inv_to_sales_ratio": cal.latest_inv_to_sales_ratio,
+        "peak_sales_musd": max((p["actual_sales_musd"] for p in points), default=0.0),
+        "min_sales_musd": min((p["actual_sales_musd"] for p in points), default=0.0),
+    }

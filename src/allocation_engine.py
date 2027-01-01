@@ -165,6 +165,122 @@ class RetailAllocationEngine:
         """Return Train WAPE vs. Out-of-Time Holdout WAPE generalization check."""
         return dict(self._fit_diagnostics.get(network_name, {}))
 
+    def get_demand_forecast_timeseries(
+        self,
+        network_name: str = "northeast_apparel",
+        store_id: Optional[str] = None,
+        size: Optional[str] = None,
+    ) -> Dict:
+        """Return weekly 56-week POS history + out-of-time ML forecast (Weeks 49-56) and actuals."""
+        net = network_name if network_name in self._histories else "northeast_apparel"
+        df = self._histories[net].copy()
+        available_stores = sorted(df["store_id"].unique().tolist())
+
+        train = df[df["week"] <= 48].copy()
+        test = df[df["week"] > 48].copy()
+        ss_stats = (
+            train.groupby(["store_id", "size"])["decensored_demand"]
+            .mean()
+            .rename("hist_store_size_mean")
+        )
+        test = test.merge(ss_stats, on=["store_id", "size"], how="left")
+        cat_cols = ["store_id", "store_tier", "size"]
+        num_cols = ["season_sin", "season_cos", "census_seasonal_idx", "promo_flag", "hist_store_size_mean"]
+        test["forecast_demand"] = np.maximum(1.0, self._models[net].predict(test[cat_cols + num_cols]))
+
+        applied_store: Optional[str] = None
+        if store_id:
+            match = next((s for s in available_stores if s.lower() == store_id.strip().lower()), None)
+            if match:
+                applied_store = match
+                train = train[train["store_id"] == match]
+                test = test[test["store_id"] == match]
+
+        applied_size: Optional[str] = None
+        if size:
+            sz_clean = size.strip().upper()
+            if sz_clean in SIZES:
+                applied_size = sz_clean
+                train = train[train["size"] == sz_clean]
+                test = test[test["size"] == sz_clean]
+
+        points: List[Dict] = []
+        stockout_weeks_count = 0
+        for w in sorted(train["week"].unique().tolist()):
+            sub = train[train["week"] == w]
+            so_cnt = int(sub["stocked_out"].sum())
+            if so_cnt > 0:
+                stockout_weeks_count += 1
+            points.append(
+                {
+                    "week": int(w),
+                    "label": f"W{int(w)}",
+                    "phase": "history",
+                    "observed_sales": round(float(sub["observed_sales"].sum()), 1),
+                    "decensored_demand": round(float(sub["decensored_demand"].sum()), 1),
+                    "forecast_demand": None,
+                    "actual_unconstrained_demand": None,
+                    "stockout_events": so_cnt,
+                }
+            )
+
+        fc_vals: List[float] = []
+        act_vals: List[float] = []
+        for w in sorted(test["week"].unique().tolist()):
+            sub = test[test["week"] == w]
+            so_cnt = int(sub["stocked_out"].sum())
+            obs = round(float(sub["observed_sales"].sum()), 1)
+            fc = round(float(sub["forecast_demand"].sum()), 1)
+            act = round(float(sub["true_unconstrained_demand"].sum()), 1)
+            fc_vals.append(fc)
+            act_vals.append(act)
+            points.append(
+                {
+                    "week": int(w),
+                    "label": f"W{int(w)}",
+                    "phase": "holdout",
+                    "observed_sales": obs,
+                    "decensored_demand": None,
+                    "forecast_demand": fc,
+                    "actual_unconstrained_demand": act,
+                    "stockout_events": so_cnt,
+                }
+            )
+
+        # Row-level WAPE on the selected slice
+        if len(test):
+            t_arr = test["true_unconstrained_demand"].to_numpy(dtype=np.float64)
+            p_arr = test["forecast_demand"].to_numpy(dtype=np.float64)
+            slice_wape = round(float(np.sum(np.abs(t_arr - p_arr)) / max(np.sum(t_arr), 1.0) * 100.0), 2)
+        else:
+            slice_wape = float(self._holdout_wape[net])
+
+        fit = self.get_fit_diagnostics(net)
+        net_label = "Northeast Apparel" if net == "northeast_apparel" else "Sunbelt Athleisure"
+        scope_parts = [net_label]
+        if applied_store:
+            scope_parts.append(applied_store)
+        if applied_size:
+            scope_parts.append(f"Size {applied_size}")
+        return {
+            "series_type": "store_forecast",
+            "network_name": net,
+            "network_label": net_label,
+            "store_id": applied_store,
+            "size": applied_size,
+            "title": f"{' · '.join(scope_parts)} — 56-Week Demand & 8-Week ML Forecast",
+            "source": "Synthetic POS calibrated to real U.S. Census MRTS NAICS 448 seasonality (Weeks 49–56 out-of-time holdout)",
+            "unit": "units",
+            "model_winner": fit.get("winner") or "Demand ML Ensemble",
+            "holdout_wape_pct": slice_wape,
+            "total_forecast_units_8wk": round(sum(fc_vals), 1),
+            "total_actual_units_8wk": round(sum(act_vals), 1),
+            "stockout_weeks_count": stockout_weeks_count,
+            "available_stores": available_stores,
+            "feature_importance": self.get_feature_importance(net)[:5],
+            "points": points,
+        }
+
     def get_feature_importance(self, network_name: str) -> List[Dict[str, float | str]]:
         """Return plain-English feature importance for a network's trained demand forecaster."""
         if network_name in self._cached_feature_importance:

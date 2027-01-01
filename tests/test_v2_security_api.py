@@ -587,3 +587,136 @@ def test_region_aware_cost_reduction_levers_and_hts_ch61_62_filter(monkeypatch):
     filtered = web_search._fetch_usitc_hts("apparel")
     assert len(filtered) == 1
     assert filtered[0]["htsno"] == "6201.40.75"
+
+
+def test_a2ui_v1_protocol_timeseries_analogs_leadtime_and_failfast():
+    from google.adk.models.google_llm import Gemini as AdkGemini
+    from data.public_data_loader import get_census_mrts_monthly_series
+    from src.a2ui import (
+        A2UI_VERSION,
+        build_allocation_a2ui,
+        build_costing_a2ui,
+        build_forecast_timeseries_a2ui,
+        validate_a2ui_messages,
+    )
+    from src.adk_agent import ADKSupplyChainAgentRunner, _make_adk_model
+    from src.allocation_engine import RetailAllocationEngine
+    from src.costing_engine import GarmentCostingEngine
+    from src.router_validator import SupplyChainOrchestrator
+    from src.schemas import UserContext
+
+    # 1. Fail-fast Gemini HttpOptions & HttpRetryOptions
+    gem = _make_adk_model("gemini-3.5-flash-lite", api_key="dummy-key-not-real")
+    assert isinstance(gem, AdkGemini)
+    assert gem.client_kwargs["http_options"].timeout == 20000
+    assert gem.retry_options.attempts == 2
+
+    # 2. A2UI trusted-catalog rejects untrusted components
+    with pytest.raises(ValueError, match="Untrusted A2UI component"):
+        validate_a2ui_messages(
+            [
+                {
+                    "version": A2UI_VERSION,
+                    "updateComponents": {
+                        "surfaceId": "bad-surf",
+                        "components": [{"id": "x", "component": "HtmlRaw", "properties": {}}],
+                    },
+                }
+            ]
+        )
+
+    # 3. 56-week ML forecast time series & 24-month real Census MRTS series
+    alloc = RetailAllocationEngine(seed=101)
+    ts_net = alloc.get_demand_forecast_timeseries(network_name="northeast_apparel")
+    assert len(ts_net["points"]) == 56
+    assert sum(1 for p in ts_net["points"] if p["phase"] == "holdout" and p["forecast_demand"] is not None) == 8
+    assert sum(1 for p in ts_net["points"] if p["phase"] == "holdout" and p["actual_unconstrained_demand"] is not None) == 8
+
+    ts_slice = alloc.get_demand_forecast_timeseries(network_name="northeast_apparel", store_id="NE-BUF-07", size="M")
+    assert ts_slice["store_id"] == "NE-BUF-07" and ts_slice["size"] == "M"
+    assert len(ts_slice["points"]) == 56
+
+    census = get_census_mrts_monthly_series(last_n_months=24)
+    assert census["series_type"] == "census_macro"
+    assert len(census["points"]) == 24
+    assert census["latest_sales_musd"] > 0
+
+    msgs_ts = build_forecast_timeseries_a2ui("surf-ts-1", ts_net, show_actuals_default=True)
+    msgs_cm = build_forecast_timeseries_a2ui("surf-cm-1", census)
+    validate_a2ui_messages(msgs_ts)
+    validate_a2ui_messages(msgs_cm)
+    assert msgs_ts[1]["updateDataModel"]["value"]["chart"]["showActuals"] is True
+
+    # 4. Costing returns lead_time_days, trade_agreement, top_analogs + A2UI surface
+    orch = SupplyChainOrchestrator(GarmentCostingEngine(seed=42), alloc)
+    user_des = UserContext(user_id="des-a2ui", role=UserRole.DESIGNER, session_token_valid=True)
+    runner = ADKSupplyChainAgentRunner(orch)
+    bus = {
+        "user_prompt": "Compare 10,000 fleece hoodies in Latin America",
+        "all_tool_runs": [],
+        "tool_calls_log": [],
+        "stages": [],
+        "activity_log": [],
+    }
+    wf = runner._build_multi_agent_workflow(user=user_des, bus=bus)
+    planner = next(a for a in wf.sub_agents if a.name == "supply_chain_agentic_planner")
+    cost_fn = next(t for t in planner.tools if t.__name__ == "estimate_garment_landed_cost")
+    c_res = cost_fn(
+        garment_category="fleece_hoodie",
+        fabric_type="recycled_poly_fleece",
+        fabric_gsm=320.0,
+        seam_complexity_score=3.0,
+        trim_count=5,
+        order_volume_units=10000,
+        construction_region="near_shore_latam",
+    )
+    assert c_res["lead_time_days"] == 24
+    assert "CAFTA" in (c_res["trade_agreement"] or "")
+    assert len(c_res["top_analogs"]) == 3
+
+    cost_a2ui = build_costing_a2ui("surf-cost-1", bus["all_tool_runs"])
+    validate_a2ui_messages(cost_a2ui)
+    an_rows = cost_a2ui[1]["updateDataModel"]["value"]["analogs"]["rows"]
+    assert len(an_rows) == 3
+    assert an_rows[0][3] != "$0.00" and an_rows[0][4] != "0%"
+
+    # 5. Exact-quote unknown-spec abstention guard inside get_standard_garment_spec
+    bus_abs = {
+        "user_prompt": "Give me an exact factory quote for a woven shirt, though I do not know the fabric GSM, trim count, or order quantity yet.",
+        "all_tool_runs": [],
+        "tool_calls_log": [],
+        "stages": [],
+        "activity_log": [],
+    }
+    wf_abs = runner._build_multi_agent_workflow(user=user_des, bus=bus_abs)
+    planner_abs = next(a for a in wf_abs.sub_agents if a.name == "supply_chain_agentic_planner")
+    spec_fn = next(t for t in planner_abs.tools if t.__name__ == "get_standard_garment_spec")
+    spec_out = spec_fn(garment_category="woven_shirt")
+    assert spec_out["status"] == "abstention_required"
+    assert "standard_spec_defaults" not in bus_abs
+
+    # 6. Allocation A2UI includes embedded TimeSeriesChart
+    alloc_a2ui = build_allocation_a2ui(
+        "surf-al-1",
+        {
+            "forecast_wape_pct": 16.0,
+            "optimized_stockout_rate_pct": 30.0,
+            "baseline_stockout_rate_pct": 35.0,
+            "optimized_excess_units": 0,
+            "baseline_excess_units": 30,
+            "optimized_net_margin_usd": 34000.0,
+            "margin_improvement_pct": 7.0,
+            "top_at_risk_stores": [{"store_id": "NE-BUF-07", "worst_size": "M", "allocated_units": 40, "unmet_demand_units": 20.0, "fill_rate_pct": 66.7}],
+        },
+        ts_payload=ts_net,
+    )
+    validate_a2ui_messages(alloc_a2ui)
+    comp_types = {c["component"] for c in alloc_a2ui[2]["updateComponents"]["components"]}
+    assert "TimeSeriesChart" in comp_types and "CheckBox" in comp_types
+
+    # 7. Client A2UI renderer asset served cleanly
+    client = TestClient(server.app)
+    r_js = client.get("/static/a2ui_renderer.js")
+    assert r_js.status_code == 200
+    assert "TRUSTED_CATALOG" in r_js.text
+    assert "TimeSeriesChart" in r_js.text
