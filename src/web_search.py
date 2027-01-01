@@ -111,6 +111,14 @@ def _simplify_search_term(query: str, max_words: int = 5) -> str:
     return " ".join(tokens[:max_words])
 
 
+def _usitc_deep_link(htsno: str) -> str:
+    """Build a direct official USITC HTS search deep link from an HTS heading/code."""
+    m = re.search(r"\b(\d{4}(?:\.\d{2}(?:\.\d{2,4}(?:\.\d{2})?)?)?)\b", str(htsno or ""))
+    if m:
+        return f"https://hts.usitc.gov/search?query={urllib.parse.quote(m.group(1))}"
+    return "https://hts.usitc.gov/"
+
+
 def _builtin_usitc_fallback(query: str, error_note: str = "") -> List[Dict[str, str]]:
     cat = _extract_category_for_builtin(query)
     targets = [(cat, USITC_HTS_RATES[cat])] if cat and cat in USITC_HTS_RATES else list(USITC_HTS_RATES.items())[:2]
@@ -124,10 +132,10 @@ def _builtin_usitc_fallback(query: str, error_note: str = "") -> List[Dict[str, 
         out.append(
             {
                 "htsno": hts_code,
-                "description": f"{cat_key.replace('_', ' ').title()} — baseline U.S. MFN rate",
+                "description": f"{cat_key.replace('_', ' ').title()} — Column 1 MFN baseline duty (before Ch. 99/Sec. 301 surcharges)",
                 "general": f"{base_pct:.1f}%",
                 "special": "0% Made in USA; preferential rates may apply under CAFTA/USMCA",
-                "url": "https://hts.usitc.gov/",
+                "url": _usitc_deep_link(hts_code),
                 "source": src_note,
             }
         )
@@ -157,7 +165,7 @@ def _fetch_usitc_hts(keyword: str, timeout: float = 6.0, max_items: int = 3) -> 
             "description": desc[:220],
             "general": general,
             "special": special[:180],
-            "url": "https://hts.usitc.gov/",
+            "url": _usitc_deep_link(htsno),
             "source": "USITC HTS Live API",
         }
         all_items.append(row)
@@ -303,11 +311,21 @@ def search_public_trade_and_tariffs(
         errors.append(f"federal_register: {type(exc).__name__}")
 
     rss_failed = False
-    try:
-        rss_results = _fetch_google_news_rss(query, max_results=max_results, timeout=timeout)
-    except Exception as exc:
-        rss_failed = True
-        errors.append(f"news_rss: {type(exc).__name__}")
+    wants_news = any(k in low for k in ("news", "headline", "port", "strike", "disruption", "advisory", "recent", "update"))
+    # For official HTS tariff lookups, prefer direct USITC & Federal Register .gov links
+    # instead of mixing in Google News redirect URLs unless explicitly requested or needed as fallback.
+    should_fetch_rss = (not is_hts_query) or wants_news or (not hts_matches and not fr_results)
+    if should_fetch_rss:
+        try:
+            raw_rss = _fetch_google_news_rss(query, max_results=max_results, timeout=timeout)
+            for item in raw_rss:
+                t = str(item.get("title") or "").strip()
+                if t and not t.startswith("[News]"):
+                    item = {**item, "title": f"[News] {t}"}
+                rss_results.append(item)
+        except Exception as exc:
+            rss_failed = True
+            errors.append(f"news_rss: {type(exc).__name__}")
 
     # Combine & deduplicate public web/policy references
     seen_urls: set[str] = set()
@@ -321,7 +339,7 @@ def search_public_trade_and_tariffs(
             break
 
     # Fall back to built-in USITC baseline only if live USITC returned nothing/error
-    if is_hts_query and not hts_matches and (usitc_err or web_results):
+    if is_hts_query and not hts_matches:
         note = "live USITC API returned temporary error" if usitc_err else "built-in schedule"
         hts_matches = _builtin_usitc_fallback(query, error_note=note)
 

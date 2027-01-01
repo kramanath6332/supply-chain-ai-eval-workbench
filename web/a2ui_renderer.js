@@ -206,10 +206,10 @@
           const v = pts[i].actual_unconstrained_demand;
           if (v == null) continue;
           parts.push(
-            `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(Number(v)).toFixed(1)}" r="3.2" fill="#059669"><title>${esc(pts[i].label)} Actual Demand: ${esc(fmtTooltipVal(v))}</title></circle>`
+            `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(Number(v)).toFixed(1)}" r="3.2" fill="#059669"><title>${esc(pts[i].label)} Simulated Holdout: ${esc(fmtTooltipVal(v))}</title></circle>`
           );
         }
-        legend.push(`<span class="a2ui-leg"><i class="dash" style="border-top-color:#059669"></i>Actual Holdout Values</span>`);
+        legend.push(`<span class="a2ui-leg"><i class="dash" style="border-top-color:#059669"></i>Simulated Holdout</span>`);
       }
     }
 

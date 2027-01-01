@@ -922,7 +922,7 @@
 
         <footer class="slide-footer">
           <span>Open Supply-Chain AI Reference &amp; Evaluation Workbench (MIT)</span>
-          <span>Slide 02 / 08</span>
+          <span>Slide 02 / 09</span>
         </footer>
       </section>
 
@@ -1079,7 +1079,7 @@
 
         <footer class="slide-footer">
           <span>Runtime: Pure Agentic A2UI v1.0 &middot; Native ADK Gemini + 3-Tier Failover &middot; Data Vault 2.0 &middot; Zero-Trust /api/v1</span>
-          <span>Slide 03 / 08</span>
+          <span>Slide 03 / 09</span>
         </footer>
       </section>
 
@@ -1184,7 +1184,7 @@
 
         <footer class="slide-footer">
           <span>Source: models/training_report.json &amp; docs/benchmark_metrics.json &middot; python scripts/train_models.py</span>
-          <span>Slide 04 / 08</span>
+          <span>Slide 04 / 09</span>
         </footer>
       </section>
 
@@ -1269,7 +1269,7 @@
               <span class="tag tag-sky">Real Census Seasonality + CV Forecaster + LP</span>
               <h3>Why Constrained LP Beats Static Size Curves</h3>
               <ul class="bullet-list">
-                <li><strong>U.S. Census MRTS (<code>NAICS 448</code> via FRED):</strong> <strong>All 94 months</strong> (<code>2019-01</code>&ndash;<code>2026-10</code>) viewable interactively; <code>2022&ndash;2025</code> anchors empirical <code>0.73&times;</code>&ndash;<code>1.56&times;</code> seasonality (non-CPI 56-week POS scope noted in Model Card).</li>
+                <li><strong>U.S. Census MRTS (<code>NAICS 448</code> via FRED):</strong> <strong>All 94 months</strong> (<code>2019-01</code>&ndash;<code>2026-10</code>) are <strong>100% real federal data</strong>; <code>2022&ndash;2025</code> calibrates seasonal curves for <strong>simulated store-size holdout demand</strong>.</li>
                 <li><strong>Weekly vs. Store&times;Size Error:</strong> Network totals track within <strong><code>2.90%</code></strong> (NE) / <strong><code>2.97%</code></strong> (Sunbelt); <code>17.22%</code>/<code>16.12%</code> cell WAPE reflects small-cell Poisson noise.</li>
                 <li><strong>Concave HiGHS LP:</strong> Optimizes Newsvendor margin across <strong>55%&ndash;110% supply shocks</strong> under warehouse, fixture, and visual-minimum constraints.</li>
               </ul>
@@ -1278,8 +1278,8 @@
         </div>
 
         <footer class="slide-footer">
-          <span>Evaluated across 2 Retail Networks (U.S. Census NAICS 448 Seasonality) &times; 20 Port/Supplier Shortage Scenarios</span>
-          <span>Slide 05 / 08</span>
+          <span>Evaluated on simulated store-size holdout demand calibrated to real U.S. Census NAICS 448 seasonality (20 shortage scenarios)</span>
+          <span>Slide 05 / 09</span>
         </footer>
       </section>
 
@@ -1290,7 +1290,7 @@
             <div class="eyebrow">05 &middot; 4-Pillar Live HTTP Eval &amp; NIST AI 600-1 Gate</div>
             <h2 class="slide-title">4-Pillar Live HTTP Eval &amp; 79/79 Automated CI Gate</h2>
             <p class="slide-subtitle">
-              Live 20-case <code>/api/v1</code> A/B suite on native Gemini <code>gemini-3.5-flash-lite</code> (persisted in SQLite <code>eval_runs</code>) alongside 79 pytest security, A2UI v1.0, Data Vault 2.0 &amp; ML/LP tests.
+              Our own 20-scenario live <code>/api/v1</code> test suite on native Gemini <code>gemini-3.5-flash-lite</code> (persisted in SQLite <code>eval_runs</code>) alongside 79 automated pytest checks.
             </p>
           </div>
           <span class="header-pill">10.0% &rarr; 100.0% (+90.0 pp Lift)</span>
@@ -1382,7 +1382,7 @@
 
         <footer class="slide-footer">
           <span>Admin &rarr; Benchmarks &rarr; Agent Evals (SQLite eval_runs) &middot; docs/agent_eval_results.json</span>
-          <span>Slide 06 / 08</span>
+          <span>Slide 06 / 09</span>
         </footer>
       </section>
 
@@ -1439,15 +1439,91 @@
 
         <footer class="slide-footer">
           <span>Open-Source Reference Architecture &middot; Designed for Broad U.S. Retail &amp; Manufacturing Utility</span>
-          <span>Slide 07 / 08</span>
+          <span>Slide 07 / 09</span>
         </footer>
       </section>
 
-      <!-- SLIDE 8: DISCUSSION & COLLABORATION ASK -->
-      <section class="slide" data-slide="8" aria-label="Discussion and Collaboration Ask">
+      <!-- SLIDE 8: ADOPTION & FIRST 30 DAYS -->
+      <section class="slide" data-slide="8" aria-label="Adoption and First 30 Days">
         <header class="slide-header">
           <div>
-            <div class="eyebrow">07 &middot; Perspective-First Dialogue</div>
+            <div class="eyebrow">07 &middot; Practical Adoption</div>
+            <h2 class="slide-title">Who Uses It &amp; How a Team Starts in the First 30 Days</h2>
+            <p class="slide-subtitle">
+              Built so an apparel brand, retailer, or U.S. manufacturer can test it on real spreadsheets without an internal AI team.
+            </p>
+          </div>
+          <span class="header-pill">30-Day Start Path</span>
+        </header>
+
+        <div class="slide-body">
+          <div class="grid-3" style="margin-bottom: 16px;">
+            <article class="card card-accent-emerald">
+              <span class="tag tag-emerald">Persona 1 &middot; Brands</span>
+              <h3>SMB Apparel &amp; Sourcing Leads</h3>
+              <p>
+                <strong>Today&rsquo;s problem:</strong> Rough spreadsheets before vendor quotes arrive make Made-in-USA vs. overseas tariff trade-offs hard to compare.<br />
+                <strong>What changes:</strong> Fast unit-cost ranges, tariff breakevens, and dual-sourcing splits using public U.S. duty schedules.
+              </p>
+            </article>
+
+            <article class="card card-accent-sky">
+              <span class="tag tag-sky">Persona 2 &middot; Retail</span>
+              <h3>Allocation &amp; Inventory Planners</h3>
+              <p>
+                <strong>Today&rsquo;s problem:</strong> Static national size curves cause store stockouts and excess markdowns whenever shipments are delayed.<br />
+                <strong>What changes:</strong> Interactive shortage sliders and size-level allocation plans that protect margin within store caps.
+              </p>
+            </article>
+
+            <article class="card card-accent-amber">
+              <span class="tag tag-amber">Persona 3 &middot; Domestic Mfg</span>
+              <h3>U.S. Factories &amp; MEP Advisors</h3>
+              <p>
+                <strong>Today&rsquo;s problem:</strong> Hard to prove to brands when domestic or split production breaks even under rising tariffs.<br />
+                <strong>What changes:</strong> Credible, public-data comparisons anchored to BLS sewing wages, Textile PPI, and USITC HTS duties.
+              </p>
+            </article>
+          </div>
+
+          <div class="grid-3">
+            <div class="ask-card card-accent-emerald">
+              <div class="ask-num">Days 1&ndash;7</div>
+              <h3>Setup &amp; Template Mapping</h3>
+              <p>
+                Deploy in the cloud or on internal servers (MIT license). Map 1&ndash;2 apparel categories into the reusable BOM and store-sales CSV templates.
+              </p>
+            </div>
+
+            <div class="ask-card card-accent-sky">
+              <div class="ask-num">Days 8&ndash;15</div>
+              <h3>Calibration &amp; Backtest</h3>
+              <p>
+                Upload 20&ndash;50 internal styles via the Batch BOM Scorer, verify HTS Ch. 61/62 duties, and test port-delay reallocation on past seasons.
+              </p>
+            </div>
+
+            <div class="ask-card card-accent-amber">
+              <div class="ask-num">Days 16&ndash;30</div>
+              <h3>Governance &amp; Pilot Rollout</h3>
+              <p>
+                Connect staff roles via the RBAC YAML policy, run the automated safety checks, and roll out read-only decision support with human sign-off.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <footer class="slide-footer">
+          <span>Reusable Templates: templates/ &middot; 30-Minute Setup Guide: docs/IMPLEMENTATION_GUIDE.md</span>
+          <span>Slide 08 / 09</span>
+        </footer>
+      </section>
+
+      <!-- SLIDE 9: DISCUSSION & COLLABORATION ASK -->
+      <section class="slide" data-slide="9" aria-label="Discussion and Collaboration Ask">
+        <header class="slide-header">
+          <div>
+            <div class="eyebrow">08 &middot; Perspective-First Dialogue</div>
             <h2 class="slide-title">Discussion &amp; Open-Source Collaboration Ask</h2>
             <p class="slide-subtitle">
               We are seeking candid practitioner, standards, and academic perspectives to stress-test and strengthen this public benchmark.
@@ -1500,7 +1576,7 @@
 
         <footer class="slide-footer">
           <span>Thank you for your perspective &middot; Navigate with &larr; / &rarr; or click Print / PDF to export 16:9 deck</span>
-          <span>Slide 08 / 08</span>
+          <span>Slide 09 / 09</span>
         </footer>
       </section>
 
@@ -1511,7 +1587,7 @@
   <nav class="nav-bar" aria-label="Slide Navigation">
     <button class="nav-btn" id="prevBtn" type="button" aria-label="Previous slide">&larr; Prev</button>
     <div class="dots" id="dots" role="tablist" aria-label="Slide selector"></div>
-    <span class="slide-counter" id="counter">01 / 08</span>
+    <span class="slide-counter" id="counter">01 / 09</span>
     <button class="nav-btn" id="nextBtn" type="button" aria-label="Next slide">Next &rarr;</button>
     <button class="nav-btn print-btn" id="printBtn" type="button" title="Print or Save as 16:9 Landscape PDF">Print / PDF</button>
     <span class="key-hint">&larr; &rarr; Space</span>

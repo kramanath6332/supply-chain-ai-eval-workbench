@@ -928,7 +928,7 @@ def _format_plain_english_levers_summary(payload: Dict[str, Any]) -> str:
 def _build_costing_data_sources(payload: Dict[str, Any]) -> Dict[str, str]:
     hts = str(payload.get("hts_code") or "Ch. 61/62")
     base_pct = payload.get("base_hts_duty_pct")
-    rate_note = f", {base_pct}% base MFN" if base_pct is not None else ""
+    rate_note = f", {base_pct}% Column 1 MFN baseline" if base_pct is not None else ""
     return {
         "tariff_schedule": f"Official USITC HTS Ch. 61/62 ({hts}{rate_note})",
         "labor_and_textile_baselines": "U.S. BLS OEWS May 2025 sewing wage ($18.08/hr) & BLS Textile PPI",
