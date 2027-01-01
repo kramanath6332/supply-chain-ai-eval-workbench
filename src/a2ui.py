@@ -207,11 +207,11 @@ def build_forecast_timeseries_a2ui(
         "metrics": [
             wape_tile,
             {"label": "8-Wk ML Forecast", "value": f"{float(ts_payload.get('total_forecast_units_8wk') or 0.0):,.0f}", "sub": "units predicted"},
-            {"label": "8-Wk Actual Demand", "value": f"{float(ts_payload.get('total_actual_units_8wk') or 0.0):,.0f}", "sub": "holdout ground truth"},
+            {"label": "8-Wk Simulated Holdout", "value": f"{float(ts_payload.get('total_actual_units_8wk') or 0.0):,.0f}", "sub": "simulated holdout demand"},
             {"label": "Stockout Weeks", "value": str(int(ts_payload.get("stockout_weeks_count") or 0)), "sub": "history w/ censoring"},
         ],
         "holdoutTable": {
-            "headers": ["Week", "ML Forecast", "Actual Demand", "Observed POS", "Error"],
+            "headers": ["Week", "ML Forecast", "Simulated Holdout", "Observed POS", "Error"],
             "rows": holdout_rows,
         },
         "driversTable": {
@@ -229,10 +229,10 @@ def build_forecast_timeseries_a2ui(
         {"id": "m1", "component": "MetricTile", "properties": {"item": {"path": "/metrics/1"}}},
         {"id": "m2", "component": "MetricTile", "properties": {"item": {"path": "/metrics/2"}}},
         {"id": "m3", "component": "MetricTile", "properties": {"item": {"path": "/metrics/3"}}},
-        {"id": "toggle_actuals", "component": "CheckBox", "properties": {"label": "Show actual holdout demand values (Weeks 49–56)", "checked": {"path": "/chart/showActuals"}}},
+        {"id": "toggle_actuals", "component": "CheckBox", "properties": {"label": "Show simulated holdout demand (Weeks 49–56)", "checked": {"path": "/chart/showActuals"}}},
         {"id": "ts_chart", "component": "TimeSeriesChart", "properties": {"seriesPath": "/chart", "showActualsPath": "/chart/showActuals"}},
         {"id": "div1", "component": "Divider", "properties": {}},
-        {"id": "ht_title", "component": "Text", "properties": {"text": "Out-of-Time Holdout: ML Forecast vs. Actual Demand (Units)", "variant": "caption"}},
+        {"id": "ht_title", "component": "Text", "properties": {"text": "Simulated Out-of-Time Holdout: ML Forecast vs. Simulated Demand (Units)", "variant": "caption"}},
         {"id": "ht_tbl", "component": "DataTable", "properties": {"headers": {"path": "/holdoutTable/headers"}, "rows": {"path": "/holdoutTable/rows"}}},
         {"id": "drv_title", "component": "Text", "properties": {"text": "What Drives This ML Forecast", "variant": "caption"}},
         {"id": "drv_tbl", "component": "DataTable", "properties": {"headers": {"path": "/driversTable/headers"}, "rows": {"path": "/driversTable/rows"}}},
@@ -488,7 +488,7 @@ def _allocation_data_and_components(
         components.extend(
             [
                 {"id": "div_ts", "component": "Divider", "properties": {}},
-                {"id": "toggle_actuals", "component": "CheckBox", "properties": {"label": "Show actual holdout demand values (Weeks 49–56)", "checked": {"path": "/chart/showActuals"}}},
+                {"id": "toggle_actuals", "component": "CheckBox", "properties": {"label": "Show simulated holdout demand (Weeks 49–56)", "checked": {"path": "/chart/showActuals"}}},
                 {"id": "ts_chart", "component": "TimeSeriesChart", "properties": {"seriesPath": "/chart", "showActualsPath": "/chart/showActuals"}},
             ]
         )

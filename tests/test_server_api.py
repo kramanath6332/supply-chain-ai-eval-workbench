@@ -229,3 +229,19 @@ def test_eval_run_persistence_and_admin_benchmarks_endpoint(tmp_path: Path):
     assert r_bm.status_code == 200
     assert "eval_runs" in r_bm.json()
     assert isinstance(r_bm.json()["eval_runs"], list)
+
+
+def test_usitc_deep_links_and_simulated_holdout_labels():
+    from src.a2ui import build_forecast_timeseries_a2ui
+    from src.allocation_engine import RetailAllocationEngine
+    from src.web_search import _usitc_deep_link
+
+    assert _usitc_deep_link("6110.30.30 (MMF Knit Pullovers/Hoodies)") == "https://hts.usitc.gov/search?query=6110.30.30"
+    assert _usitc_deep_link("") == "https://hts.usitc.gov/"
+
+    eng = RetailAllocationEngine(seed=101)
+    ts = eng.get_demand_forecast_timeseries(network_name="northeast_apparel")
+    msgs = build_forecast_timeseries_a2ui("surf-sim-lbl", ts, show_actuals_default=True)
+    dm = msgs[1]["updateDataModel"]["value"]
+    assert dm["metrics"][2]["label"] == "8-Wk Simulated Holdout"
+    assert "Simulated Holdout" in dm["holdoutTable"]["headers"]

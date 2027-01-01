@@ -378,7 +378,7 @@ class GarmentCostingEngine:
         manual_base = MANUAL_CATEGORY_COST_TABLE_USD[spec.garment_category]
 
         assumptions = [
-            f"USITC HTS classification: {hts_code} (base MFN duty {base_duty_pct:.1f}%, tariff shock +{spec.tariff_shock_pct:.1f}%, effective regional duty {eff_tariff_pct:.1f}%).",
+            f"USITC HTS classification: {hts_code} ({base_duty_pct:.1f}% Column 1 MFN baseline before country-specific Ch. 99/Section 301 surcharges, tariff shock +{spec.tariff_shock_pct:.1f}%, effective regional duty {eff_tariff_pct:.1f}%).",
             f"Trained on {len(self.catalog_df)} synthetic historical BOM styles (zero proprietary employer/vendor data).",
             f"Visual features sourced via {vis.source} (edge_density={vis.edge_density}, panel_complexity={vis.estimated_panel_complexity}).",
             "Directional early-stage estimate only; sourcing professionals retain authority over supplier quotes and purchasing.",

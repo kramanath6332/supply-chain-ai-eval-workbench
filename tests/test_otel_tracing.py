@@ -592,11 +592,17 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
     assert len(res["usitc_hts_matches"]) == 1
     assert res["usitc_hts_matches"][0]["htsno"] == "6110.20.2069"
     assert res["usitc_hts_matches"][0]["general"] == "16.5%"
-    assert len(res["web_results"]) == 2
-    sources = {w["source"] for w in res["web_results"]}
-    assert "Federal Register" in sources and "TradeDaily" in sources
+    assert res["usitc_hts_matches"][0]["url"] == "https://hts.usitc.gov/search?query=6110.20.2069"
+    # Official tariff lookups omit Google News redirects when .gov sources succeed
+    assert len(res["web_results"]) == 1
+    assert res["web_results"][0]["source"] == "Federal Register"
 
-    # Simulate transient USITC HTTP 503 while Federal Register & RSS remain healthy
+    # Explicit news queries include [News]-prefixed RSS items
+    res_news = web_search.search_public_trade_and_tariffs("fleece hoodie tariff news update")
+    assert len(res_news["web_results"]) == 2
+    assert any(w["title"].startswith("[News] ") for w in res_news["web_results"])
+
+    # Simulate transient USITC HTTP 503 while Federal Register remains healthy
     def _usitc_503_urlopen(req, timeout=6.0):
         url = req.full_url
         if "hts.usitc.gov" in url:
@@ -608,9 +614,10 @@ def test_web_search_privacy_block_and_parsing(monkeypatch):
     monkeypatch.setattr(web_search.urllib.request, "urlopen", _usitc_503_urlopen)
     res_503 = web_search.search_public_trade_and_tariffs("fleece hoodie tariff rate")
     assert res_503["status"] == "ok"
-    assert len(res_503["web_results"]) == 2
+    assert len(res_503["web_results"]) == 1
     assert len(res_503["usitc_hts_matches"]) == 1
     assert "Built-in USITC" in res_503["usitc_hts_matches"][0]["source"]
+    assert res_503["usitc_hts_matches"][0]["url"].startswith("https://hts.usitc.gov/search?query=")
 
     # Simulate total offline across all sources
     def _offline_urlopen(req, timeout=6.0):
