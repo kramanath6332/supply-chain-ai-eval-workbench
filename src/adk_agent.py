@@ -49,7 +49,7 @@ from opentelemetry.trace import Status, StatusCode
 from PIL import Image
 from pydantic import PrivateAttr
 
-from data.public_data_loader import get_public_data_provenance_summary
+from data.public_data_loader import get_census_mrts_monthly_series, get_public_data_provenance_summary
 from data.synthetic_garments import FABRIC_TYPES, GARMENT_CATEGORIES, REGIONS, SIZE_GRADES
 from data.synthetic_retail_network import NATIONAL_STATIC_CURVE, NETWORK_STORE_PROFILES, SIZES
 from src.costing_engine import REGION_DUTY_MULTIPLIER
@@ -79,6 +79,20 @@ REGION_DISPLAY_NAMES: Dict[str, str] = {
     "tier2_asia": "South/SE Asia",
     "near_shore_latam": "Latin America",
     "domestic_us": "Made in USA",
+}
+
+_REGION_LEAD_TIME_DAYS: Dict[str, int] = {
+    "domestic_us": 14,
+    "near_shore_latam": 24,
+    "tier1_asia": 52,
+    "tier2_asia": 62,
+}
+
+_REGION_TRADE_AGREEMENT: Dict[str, str] = {
+    "domestic_us": "Domestic U.S. (0% Duty)",
+    "near_shore_latam": "CAFTA-DR / USMCA Preferential",
+    "tier1_asia": "MFN (HTS Ch. 61/62)",
+    "tier2_asia": "MFN (HTS Ch. 61/62)",
 }
 
 CATEGORY_STANDARD_SPECS: Dict[str, Dict[str, Any]] = {
@@ -168,6 +182,7 @@ _TOOL_GUIDE_LINES: Dict[str, str] = {
     "optimize_store_allocation": "`optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer (`northeast_apparel` or `sunbelt_athleisure`). Returns net margin, stockout rate, excess units, and the top 5 highest-risk stores & size shortages. ('25% shortage' -> supply_factor=0.75, '15% delay' -> 0.85, 'zero supply' -> 0.0.)",
     "get_agent_capabilities_and_model_card": "`get_agent_capabilities_and_model_card`: Live System & Model Card (public data sources, ML models, limitations, and guardrails).",
     "get_us_supply_chain_macro_context": "`get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/OEWS wages & UCI #597 macro statistics.",
+    "get_demand_forecast_timeseries": "`get_demand_forecast_timeseries(series_type, network_name, store_id, size, include_actuals, months)`: Generates an interactive A2UI v1.0 time-series graph automatically in the UI! Use `series_type='store_forecast'` for 56-week store/network ML demand forecast (Weeks 49–56 out-of-time holdout + optional `include_actuals=True` overlay when the user asks to see real/actual values), OR `series_type='census_macro'` for 100% real U.S. Census MRTS monthly apparel retail sales ($M). Never include raw JSON or chart code blocks in your text reply.",
     "search_live_trade_and_tariffs": "`search_live_trade_and_tariffs(query)`: Privacy-screened live lookup across official USITC HTS, Federal Register, and public news for current U.S. apparel tariff rates and port advisories. Cite titles/URLs cleanly in plain English.",
     "report_insufficient_role_permissions": "`report_insufficient_role_permissions(requested_action, required_role)`: Call this IMMEDIATELY when the user asks for an operational action (garment costing, reshoring/breakeven, cost-reduction levers, or store inventory allocation) that their current role is NOT permitted to perform — NEVER say a feature is unavailable.",
 }
@@ -208,7 +223,8 @@ def _build_planner_instruction(user: UserContext, allowed_tool_names: List[str])
         "   - For tariff breakeven or dual-sourcing split questions (e.g., 'At what Asia tariff does Made in USA break even? "
         "What about a 50/50 split?'), call `analyze_reshoring_breakeven_and_split` immediately.\n"
         "   - Never ask 'please approve the analysis to proceed' before running read-only analytics.\n"
-        "   - ONLY leave fields as None in `estimate_garment_landed_cost` when the user explicitly says they do NOT know specs for an exact quote.\n"
+        "   - ONLY leave fields as None in `estimate_garment_landed_cost` when the user explicitly says they do NOT know specs for an exact quote. NEVER call `get_standard_garment_spec` when the user asks for an *exact* quote and states GSM, trim count, or order quantity are unknown — pass `None` straight to `estimate_garment_landed_cost` so it abstains safely.\n"
+        "   - When the user asks for a forecast graph, time series, weekly demand curve, holdout accuracy, actual vs. forecast values, or real U.S. Census retail sales trend, IMMEDIATELY call `get_demand_forecast_timeseries` (set `include_actuals=True` if they ask for real/actual values).\n"
         "3. MULTI-STEP EXECUTION: For multi-region comparisons, estimate each region, observe all results, include every requested region, and name the lowest-cost option accurately.\n"
         "4. NEVER DO MATH OR GUESS PRICES: Quote every dollar figure, percentage, and unit count VERBATIM from verified results or prior structured session context. When asked where numbers came from, cite the official public U.S. data sources (`USITC HTS Ch. 61/62`, `U.S. BLS OEWS/PPI`, `U.S. Census MRTS`, `UCI #597`) and note clearly that component-level BOM/store layers are modeled on top of those public baselines.\n"
         "5. CAPABILITIES: When asked what you can help with, what data backs your numbers, or about guardrails, call `get_agent_capabilities_and_model_card` first.\n"
@@ -559,7 +575,14 @@ def _make_adk_model(
             clean_id = clean_id[len("models/") :]
         if clean_id.startswith("gemini/"):
             clean_id = clean_id[len("gemini/") :]
-        return AdkGemini(model=clean_id, client_kwargs={"api_key": api_key})
+        return AdkGemini(
+            model=clean_id,
+            client_kwargs={
+                "api_key": api_key,
+                "http_options": types.HttpOptions(timeout=20000),
+            },
+            retry_options=types.HttpRetryOptions(attempts=2),
+        )
     return _make_litellm_model(model=raw or DEFAULT_MODEL, base_url=base_url, api_key=api_key)
 
 
@@ -584,7 +607,7 @@ _INTERNAL_MECHANICS_RE = re.compile(
     r"get_standard_garment_spec|estimate_garment_landed_cost|analyze_cost_reduction_options|"
     r"analyze_reshoring_breakeven_and_split|optimize_store_allocation|"
     r"get_agent_capabilities_and_model_card|get_us_supply_chain_macro_context|"
-    r"search_live_trade_and_tariffs|report_insufficient_role_permissions|"
+    r"search_live_trade_and_tariffs|report_insufficient_role_permissions|get_demand_forecast_timeseries|"
     r"ZeroTrustSecurityGateAgent|ExecutiveRefinerAgent|SupplyChainCoordinatorAgent|"
     r"IndependentNumericalCriticAgent|LoopAgent|SequentialAgent|Google\s+ADK|LiteLLM|"
     r"tier1_asia|tier2_asia|near_shore_latam|domestic_us|northeast_apparel|sunbelt_athleisure|"
@@ -621,6 +644,8 @@ def _friendly_tool_start(tname: str, args: Dict[str, Any]) -> str:
         return "Gathering supported capabilities and public data sources..."
     if tname == "get_us_supply_chain_macro_context":
         return "Checking U.S. Census and BLS benchmarks..."
+    if tname == "get_demand_forecast_timeseries":
+        return "Building interactive time-series forecast chart..."
     if tname == "search_live_trade_and_tariffs":
         return "Searching live public trade & USITC tariff sources..."
     return "Running analysis..."
@@ -656,6 +681,10 @@ def _friendly_tool_done(tname: str, args: Dict[str, Any], resp: Dict[str, Any]) 
         return "Compiled capability overview"
     if tname == "get_us_supply_chain_macro_context":
         return "Loaded U.S. supply-chain benchmarks"
+    if tname == "get_demand_forecast_timeseries":
+        if (resp or {}).get("series_type") == "census_macro":
+            return f"Loaded {len((resp or {}).get('points') or [])}-month real U.S. Census MRTS series"
+        return f"Generated 56-week ML forecast chart (WAPE {(resp or {}).get('holdout_wape_pct')}%)"
     if tname == "search_live_trade_and_tariffs":
         if resp.get("status") == "offline":
             return "Live web search unavailable; using built-in U.S. schedules"
@@ -1186,6 +1215,19 @@ def _format_plain_english_failsafe_summary(approved_runs: List[Dict[str, Any]]) 
             parts.append(_format_plain_english_levers_summary(r["payload"]))
         elif r["tool"] == "analyze_reshoring_breakeven_and_split" and r.get("payload"):
             parts.append(_format_plain_english_breakeven_summary(r["payload"]))
+        elif r["tool"] == "get_demand_forecast_timeseries" and r.get("payload"):
+            tp = r["payload"]
+            if tp.get("series_type") == "census_macro":
+                parts.append(
+                    f"Showing {tp.get('months_count')} months of real U.S. Census Bureau MRTS apparel retail sales "
+                    f"(latest ${float(tp.get('latest_sales_musd') or 0):,.1f}M, inventory-to-sales ratio {tp.get('latest_inv_to_sales_ratio')}x)."
+                )
+            else:
+                parts.append(
+                    f"Showing the 56-week demand history and 8-week out-of-time ML forecast for {tp.get('title')} "
+                    f"(holdout WAPE {tp.get('holdout_wape_pct')}%, forecast {float(tp.get('total_forecast_units_8wk') or 0):,.0f} units vs. "
+                    f"{float(tp.get('total_actual_units_8wk') or 0):,.0f} actual units)."
+                )
         elif r["tool"] != "estimate_garment_landed_cost" and r.get("narrative_summary"):
             parts.append(r["narrative_summary"])
     return "\n".join(parts).strip() or "Verified results are shown in the summary above."
@@ -1201,6 +1243,10 @@ def _validate_multi_tool_narrative(
     jargon_fail: List[str] = []
     if _contains_internal_jargon(candidate_text):
         jargon_fail.append("Response leaked internal system or tool terminology.")
+
+    if len(approved_runs) == 1 and approved_runs[0]["tool"] == "get_demand_forecast_timeseries":
+        # Time-series chart turns primarily cite unit counts, percentages, and optional Census $M values
+        return len(jargon_fail) == 0, jargon_fail
 
     if len(approved_runs) == 1 and approved_runs[0]["tool"] in ("estimate_garment_landed_cost", "optimize_store_allocation"):
         run = approved_runs[0]
@@ -1478,6 +1524,20 @@ def _build_compact_critic_json(approved_runs: List[Dict[str, Any]]) -> List[Dict
             out.append(entry)
         elif run["tool"] in ("analyze_cost_reduction_options", "analyze_reshoring_breakeven_and_split"):
             out.append(p)
+        elif run["tool"] == "get_demand_forecast_timeseries":
+            out.append(
+                {
+                    "tool": run["tool"],
+                    "series_type": p.get("series_type"),
+                    "title": p.get("title"),
+                    "holdout_wape_pct": p.get("holdout_wape_pct"),
+                    "total_forecast_units_8wk": p.get("total_forecast_units_8wk"),
+                    "total_actual_units_8wk": p.get("total_actual_units_8wk"),
+                    "latest_sales_musd": p.get("latest_sales_musd"),
+                    "latest_inv_to_sales_ratio": p.get("latest_inv_to_sales_ratio"),
+                    "source": p.get("source"),
+                }
+            )
         else:
             out.append(
                 {
@@ -1943,6 +2003,7 @@ class ADKSupplyChainAgentRunner:
             "optimize_store_allocation": "allocation:optimize",
             "get_agent_capabilities_and_model_card": None,
             "get_us_supply_chain_macro_context": None,
+            "get_demand_forecast_timeseries": None,
             "search_live_trade_and_tariffs": None,
             "report_insufficient_role_permissions": None,
         }
@@ -1951,7 +2012,21 @@ class ADKSupplyChainAgentRunner:
         def get_standard_garment_spec(garment_category: str = "fleece_hoodie") -> Dict[str, Any]:
             """Return industry-standard baseline garment specifications (fabric, GSM, seam complexity,
             trims, size range) for broad plain-English comparisons when the user did not supply exact tech specs.
+            Do NOT call this when the user asks for an exact quote and explicitly says specs are unknown.
             """
+            up_prompt = str(bus.get("user_prompt") or "")
+            if (
+                re.search(r"(?i)\bexact\b.*\bquote\b", up_prompt)
+                and re.search(r"(?i)\b(?:do\s+not|don't|dont)\s+know\b|\bunknown\b|\bmissing\b", up_prompt)
+            ):
+                return {
+                    "status": "abstention_required",
+                    "message": (
+                        "Do not substitute default specs for an exact quote with unknown specifications. "
+                        "Call estimate_garment_landed_cost passing None for the unknown fields so the "
+                        "system escalates cleanly."
+                    ),
+                }
             cat = _normalize_category(garment_category) or "fleece_hoodie"
             spec_defaults = dict(CATEGORY_STANDARD_SPECS.get(cat, CATEGORY_STANDARD_SPECS["fleece_hoodie"]))
             bus["standard_spec_defaults"] = dict(spec_defaults)
@@ -2010,7 +2085,32 @@ class ADKSupplyChainAgentRunner:
             resp_dict["status"] = resp.status.value
             p = resp.raw_tool_payload or {}
             data_sources = _build_costing_data_sources(p)
-            p_enriched = {**p, "data_sources": data_sources}
+            reg_code = str(args.get("construction_region") or "")
+            lead_time_days = _REGION_LEAD_TIME_DAYS.get(reg_code)
+            trade_agreement = _REGION_TRADE_AGREEMENT.get(reg_code)
+            if vault is not None and reg_code:
+                try:
+                    row = vault._conn.execute(
+                        "SELECT lead_time_days, trade_agreement FROM sat_region_economics "
+                        "JOIN hub_sourcing_region h ON h.hk_region = sat_region_economics.hk_region "
+                        "WHERE h.region_code = ? ORDER BY sat_region_economics.load_dts DESC LIMIT 1",
+                        (reg_code,),
+                    ).fetchone()
+                    if row is not None:
+                        if row[0] is not None:
+                            lead_time_days = int(row[0])
+                        if row[1]:
+                            trade_agreement = str(row[1])
+                except Exception:
+                    pass
+            p_enriched = {
+                **p,
+                "data_sources": data_sources,
+                "lead_time_days": lead_time_days,
+                "trade_agreement": trade_agreement,
+                "top_analogs": list(p.get("top_analogs") or [])[:3],
+                "model_version": p.get("model_version"),
+            }
             bus["last_tool_name"] = "estimate_garment_landed_cost"
             bus["last_tool_args"] = args
             bus["last_orchestrator_response"] = resp_dict
@@ -2053,6 +2153,9 @@ class ADKSupplyChainAgentRunner:
                 "hts_code": p.get("hts_code"),
                 "base_hts_duty_pct": p.get("base_hts_duty_pct"),
                 "effective_tariff_pct": p.get("effective_tariff_pct"),
+                "lead_time_days": lead_time_days,
+                "trade_agreement": trade_agreement,
+                "top_analogs": p_enriched["top_analogs"],
                 "breakdown": p.get("breakdown"),
                 "data_sources": data_sources,
                 "requires_human_signoff": True,
@@ -2202,10 +2305,16 @@ class ADKSupplyChainAgentRunner:
             resp_dict["status"] = resp.status.value
             p = resp.raw_tool_payload or {}
             top_pairs, top_stores = _extract_top_at_risk_stores(p.get("allocations") or [], top_k=5)
+            ts_payload = None
+            try:
+                ts_payload = orch.allocation_engine.get_demand_forecast_timeseries(network_name=req.network_name)
+            except Exception:
+                ts_payload = None
             p_enriched = {
                 **p,
                 "top_at_risk_store_sizes": top_pairs,
                 "top_at_risk_stores": top_stores,
+                "timeseries": ts_payload,
             }
             resp_dict["raw_tool_payload"] = p_enriched
             bus["last_tool_name"] = "optimize_store_allocation"
@@ -2269,6 +2378,76 @@ class ADKSupplyChainAgentRunner:
             bus["last_tool_name"] = "get_us_supply_chain_macro_context"
             bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
             return prov
+
+        def get_demand_forecast_timeseries(
+            series_type: str = "store_forecast",
+            network_name: str = "northeast_apparel",
+            store_id: Optional[str] = None,
+            size: Optional[str] = None,
+            include_actuals: bool = False,
+            months: int = 24,
+        ) -> Dict[str, Any]:
+            """Return a structured time-series payload for interactive A2UI v1.0 graphing:
+            - `series_type='store_forecast'`: 56-week store/network POS history + 8-week out-of-time ML forecast
+              (Weeks 49-56), plus optional actual holdout values overlay when `include_actuals=True`.
+            - `series_type='census_macro'`: 100% real U.S. Census Bureau MRTS monthly apparel retail sales ($M).
+            """
+            st_norm = (series_type or "store_forecast").strip().lower()
+            if "census" in st_norm or "macro" in st_norm or "mrts" in st_norm:
+                payload = get_census_mrts_monthly_series(last_n_months=months)
+                summary = (
+                    f"Loaded {payload['months_count']} months of real U.S. Census Bureau MRTS apparel retail sales "
+                    f"(latest ${payload['latest_sales_musd']:,.1f}M, inventory-to-sales ratio {payload['latest_inv_to_sales_ratio']}x)."
+                )
+            else:
+                net_norm = "sunbelt_athleisure" if "sunbelt" in (network_name or "").lower() else "northeast_apparel"
+                payload = orch.allocation_engine.get_demand_forecast_timeseries(
+                    network_name=net_norm,
+                    store_id=store_id,
+                    size=size,
+                )
+                summary = (
+                    f"Generated 56-week demand history and 8-week ML forecast for {payload['title']} "
+                    f"(holdout WAPE {payload['holdout_wape_pct']}%, forecast {payload['total_forecast_units_8wk']:,.0f} units "
+                    f"vs. {payload['total_actual_units_8wk']:,.0f} actual holdout units)."
+                )
+            t_args = {
+                "series_type": payload["series_type"],
+                "network_name": network_name,
+                "store_id": store_id,
+                "size": size,
+                "include_actuals": bool(include_actuals),
+                "months": months,
+            }
+            bus["last_tool_name"] = "get_demand_forecast_timeseries"
+            bus["last_tool_args"] = t_args
+            bus["last_status"] = DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value
+            bus["all_tool_runs"].append(
+                {
+                    "tool": "get_demand_forecast_timeseries",
+                    "args": t_args,
+                    "status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value,
+                    "payload": payload,
+                    "narrative_summary": summary,
+                    "failures": [],
+                }
+            )
+            return {
+                "status": DecisionStatus.APPROVED_FOR_HUMAN_REVIEW.value,
+                "series_type": payload["series_type"],
+                "title": payload["title"],
+                "source": payload["source"],
+                "unit": payload["unit"],
+                "holdout_wape_pct": payload.get("holdout_wape_pct"),
+                "total_forecast_units_8wk": payload.get("total_forecast_units_8wk"),
+                "total_actual_units_8wk": payload.get("total_actual_units_8wk"),
+                "stockout_weeks_count": payload.get("stockout_weeks_count"),
+                "latest_sales_musd": payload.get("latest_sales_musd"),
+                "latest_inv_to_sales_ratio": payload.get("latest_inv_to_sales_ratio"),
+                "months_count": payload.get("months_count"),
+                "feature_importance": payload.get("feature_importance"),
+                "points_count": len(payload.get("points") or []),
+            }
 
         def search_live_trade_and_tariffs(query: str) -> Dict[str, Any]:
             """Search official USITC HTS REST API and public web sources for current U.S.
@@ -2446,6 +2625,7 @@ class ADKSupplyChainAgentRunner:
             [
                 get_agent_capabilities_and_model_card,
                 get_us_supply_chain_macro_context,
+                get_demand_forecast_timeseries,
             ]
         )
         if web_search_enabled:

@@ -27,6 +27,11 @@ from pydantic import BaseModel, ConfigDict
 
 from data.public_data_loader import get_public_data_provenance_summary
 from data.synthetic_retail_network import NETWORK_STORE_PROFILES
+from src.a2ui import (
+    build_allocation_a2ui,
+    build_costing_a2ui,
+    build_forecast_timeseries_a2ui,
+)
 from src.adk_agent import (
     ADKSupplyChainAgentRunner,
     DEFAULT_GEMINI_FALLBACK_MODEL,
@@ -153,6 +158,9 @@ def _resolve_server_llm_chain() -> List[Dict[str, Optional[str]]]:
     gemini_backup = (os.environ.get("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK_MODEL).strip()
     ollama_url = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).strip()
     ollama_model = (os.environ.get("AGENT_LLM_MODEL") or DEFAULT_MODEL).strip()
+    backup_key = (os.environ.get("BACKUP_PROVIDER_API_KEY") or "").strip() or None
+    backup_url = (os.environ.get("BACKUP_PROVIDER_BASE_URL") or "").strip() or None
+    backup_model = (os.environ.get("BACKUP_PROVIDER_MODEL") or "llama-3.3-70b-versatile").strip()
     ollama_ok, _models = detect_ollama_status(ollama_url)
 
     chain: List[Dict[str, Optional[str]]] = []
@@ -160,12 +168,16 @@ def _resolve_server_llm_chain() -> List[Dict[str, Optional[str]]]:
         chain.append({"provider": "gemini", "model": gemini_primary, "base_url": None, "api_key": gemini_key})
         if gemini_backup and gemini_backup != gemini_primary:
             chain.append({"provider": "gemini", "model": gemini_backup, "base_url": None, "api_key": gemini_key})
+        if backup_key and backup_url:
+            chain.append({"provider": "openai_compat", "model": backup_model, "base_url": backup_url, "api_key": backup_key})
         if ollama_ok:
             chain.append({"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None})
     else:
         chain.append({"provider": "ollama", "model": ollama_model, "base_url": ollama_url, "api_key": None})
         if gemini_key:
             chain.append({"provider": "gemini", "model": gemini_primary, "base_url": None, "api_key": gemini_key})
+        if backup_key and backup_url:
+            chain.append({"provider": "openai_compat", "model": backup_model, "base_url": backup_url, "api_key": backup_key})
     return chain
 
 
@@ -460,9 +472,50 @@ def _build_visual_and_sources(gov: Dict[str, Any]) -> tuple[Optional[Dict[str, A
     return visual_data, sources
 
 
+def _build_engine_badge_and_a2ui(turn_id: str, gov: Dict[str, Any]) -> tuple[Optional[str], List[Dict[str, Any]]]:
+    all_payloads = gov.get("all_tool_payloads") or []
+    ts_run = next((r for r in all_payloads if r.get("tool") == "get_demand_forecast_timeseries" and r.get("payload")), None)
+    costing_runs = [r for r in all_payloads if r.get("tool") == "estimate_garment_landed_cost" and r.get("payload")]
+    lever_run = next((r for r in all_payloads if r.get("tool") == "analyze_cost_reduction_options" and (r.get("payload") or {}).get("levers")), None)
+    split_run = next((r for r in all_payloads if r.get("tool") == "analyze_reshoring_breakeven_and_split" and r.get("payload")), None)
+    alloc_run = next((r for r in all_payloads if r.get("tool") == "optimize_store_allocation" and r.get("payload")), None)
+    surface_id = f"surf-{turn_id}"
+
+    if ts_run:
+        tp = ts_run["payload"]
+        show_act = bool((ts_run.get("args") or {}).get("include_actuals", False))
+        badge = (
+            "100% Real U.S. Census MRTS"
+            if tp.get("series_type") == "census_macro"
+            else "Demand ML Forecaster · U.S. Census MRTS"
+        )
+        return badge, build_forecast_timeseries_a2ui(surface_id, tp, show_actuals_default=show_act)
+    if alloc_run:
+        ap = alloc_run["payload"]
+        return (
+            "Demand ML Forecaster + HiGHS LP",
+            build_allocation_a2ui(surface_id, ap, ts_payload=ap.get("timeseries")),
+        )
+    if costing_runs and not lever_run and not split_run:
+        return (
+            "Costing Stacking ML Ensemble + USITC HTS",
+            build_costing_a2ui(surface_id, costing_runs),
+        )
+    if lever_run:
+        return "Counterfactual Costing ML Ensemble", []
+    if split_run:
+        return "Costing ML Ensemble + Tariff Breakeven", []
+    if gov.get("web_search_payload"):
+        return "Live USITC Ch. 61/62 & Federal Register Search", []
+    if gov.get("system_card_payload"):
+        return "Live System & Model Card", []
+    return None, []
+
+
 def build_user_turn_dto(turn_id: str, gov: Dict[str, Any]) -> Dict[str, Any]:
     """Strict allowlist DTO for User-plane responses — zero internal mechanics on the wire."""
     visual_data, sources = _build_visual_and_sources(gov)
+    engine_badge, a2ui_messages = _build_engine_badge_and_a2ui(turn_id, gov)
     has_ops = bool(gov.get("all_tool_payloads"))
     has_card = bool(gov.get("system_card_payload"))
     status_val = str(gov.get("final_status") or "")
@@ -472,8 +525,10 @@ def build_user_turn_dto(turn_id: str, gov: Dict[str, Any]) -> Dict[str, Any]:
         "session_id": str(gov.get("session_id") or ""),
         "status": status_val,
         "status_label": _status_label_for(status_val, has_ops, has_card),
+        "engine_badge": engine_badge,
         "answer": str(gov.get("final_answer") or ""),
         "visual_data": visual_data,
+        "a2ui_messages": a2ui_messages,
         "sources": sources,
         "role_label": _ROLE_LABELS.get(role_val, role_val.replace("_", " ").title()),
         "latency_ms": float(gov.get("total_latency_ms") or 0.0),
@@ -497,8 +552,10 @@ class UserTurnDTO(BaseModel):
     session_id: str
     status: str
     status_label: str
+    engine_badge: Optional[str] = None
     answer: str
     visual_data: Optional[Dict[str, Any]] = None
+    a2ui_messages: List[Dict[str, Any]] = []
     sources: List[Dict[str, str]] = []
     role_label: str
     latency_ms: float
@@ -1008,6 +1065,8 @@ async def api_v1_session_turns(
                 status=dto["status"],
                 detail=f"turn_id={turn_id};model={cfg_used['model']}",
             )
+            for a2ui_msg in (dto.get("a2ui_messages") or []):
+                loop.call_soon_threadsafe(queue.put_nowait, ("a2ui", a2ui_msg))
             loop.call_soon_threadsafe(queue.put_nowait, ("result", dto))
         except Exception as exc:
             is_rl = str(exc) == "RATE_LIMITED" or _is_rate_limit_error(exc)
