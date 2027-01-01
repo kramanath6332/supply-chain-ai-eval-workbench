@@ -247,13 +247,18 @@ class RetailAllocationEngine:
                 }
             )
 
-        # Row-level WAPE on the selected slice
+        # Row-level WAPE on the selected slice + weekly aggregate WAPE matching the plotted curve
         if len(test):
             t_arr = test["true_unconstrained_demand"].to_numpy(dtype=np.float64)
             p_arr = test["forecast_demand"].to_numpy(dtype=np.float64)
             slice_wape = round(float(np.sum(np.abs(t_arr - p_arr)) / max(np.sum(t_arr), 1.0) * 100.0), 2)
         else:
             slice_wape = float(self._holdout_wape[net])
+
+        weekly_wape = round(
+            float(sum(abs(a - f) for a, f in zip(act_vals, fc_vals)) / max(sum(act_vals), 1.0) * 100.0),
+            2,
+        )
 
         fit = self.get_fit_diagnostics(net)
         net_label = "Northeast Apparel" if net == "northeast_apparel" else "Sunbelt Athleisure"
@@ -273,6 +278,7 @@ class RetailAllocationEngine:
             "unit": "units",
             "model_winner": fit.get("winner") or "Demand ML Ensemble",
             "holdout_wape_pct": slice_wape,
+            "weekly_aggregate_wape_pct": weekly_wape,
             "total_forecast_units_8wk": round(sum(fc_vals), 1),
             "total_actual_units_8wk": round(sum(act_vals), 1),
             "stockout_weeks_count": stockout_weeks_count,

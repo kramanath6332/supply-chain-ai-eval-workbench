@@ -182,7 +182,7 @@ _TOOL_GUIDE_LINES: Dict[str, str] = {
     "optimize_store_allocation": "`optimize_store_allocation`: Store-by-size demand forecast & HiGHS LP disruption optimizer (`northeast_apparel` or `sunbelt_athleisure`). Returns net margin, stockout rate, excess units, and the top 5 highest-risk stores & size shortages. ('25% shortage' -> supply_factor=0.75, '15% delay' -> 0.85, 'zero supply' -> 0.0.)",
     "get_agent_capabilities_and_model_card": "`get_agent_capabilities_and_model_card`: Live System & Model Card (public data sources, ML models, limitations, and guardrails).",
     "get_us_supply_chain_macro_context": "`get_us_supply_chain_macro_context`: Live U.S. Census MRTS, BLS PPI/OEWS wages & UCI #597 macro statistics.",
-    "get_demand_forecast_timeseries": "`get_demand_forecast_timeseries(series_type, network_name, store_id, size, include_actuals, months)`: Generates an interactive A2UI v1.0 time-series graph automatically in the UI! Use `series_type='store_forecast'` for 56-week store/network ML demand forecast (Weeks 49–56 out-of-time holdout + optional `include_actuals=True` overlay when the user asks to see real/actual values), OR `series_type='census_macro'` for 100% real U.S. Census MRTS monthly apparel retail sales ($M). Never include raw JSON or chart code blocks in your text reply.",
+    "get_demand_forecast_timeseries": "`get_demand_forecast_timeseries(series_type, network_name, store_id, size, include_actuals, months)`: Generates an interactive A2UI v1.0 time-series graph automatically in the UI! Use `series_type='store_forecast'` for 56-week store/network ML demand forecast (Weeks 49–56 out-of-time holdout + optional `include_actuals=True` overlay when the user asks to see real/actual values), OR `series_type='census_macro'` for 100% real U.S. Census MRTS monthly apparel retail sales ($M; set `months=94` for full 2019–2026 history, or `24` for recent 2 years). Never include raw JSON or chart code blocks in your text reply.",
     "open_batch_bom_scorer": "`open_batch_bom_scorer(score_sample_now)`: Opens an interactive A2UI v1.0 private BOM CSV uploader & batch scorer directly inside the conversation (`Score Sample BOM`, `Download CSV Template`, `FileUpload`, and live scored table). Set `score_sample_now=True` if the user asks to score the sample BOM right away.",
     "search_live_trade_and_tariffs": "`search_live_trade_and_tariffs(query)`: Privacy-screened live lookup across official USITC HTS, Federal Register, and public news for current U.S. apparel tariff rates and port advisories. Cite titles/URLs cleanly in plain English.",
     "report_insufficient_role_permissions": "`report_insufficient_role_permissions(requested_action, required_role)`: Call this IMMEDIATELY when the user asks for an operational action (garment costing, reshoring/breakeven, cost-reduction levers, or store inventory allocation) that their current role is NOT permitted to perform — NEVER say a feature is unavailable.",
@@ -343,6 +343,13 @@ def build_live_system_and_model_card(model_name: str = DEFAULT_MODEL) -> Dict[st
                 "trim_count": "<= 18 hardware/trim items",
                 "order_volume_units": "[400, 150000] units",
             },
+            "macro_and_forecasting_scope": (
+                "Costing ML incorporates real U.S. BLS Textile PPI inflation (1.346x vs. 2019), BLS OEWS May 2025 sewing wages ($18.08/hr), "
+                "and USITC HTS Chapters 61 & 62 import duties. The Demand Forecaster uses 56 weeks of synthetic store-size POS data calibrated to "
+                "2022–2025 U.S. Census MRTS NAICS 448 monthly seasonality (up to all 94 months 2019–2026 viewable directly on the Census chart) "
+                "and does not currently include CPI inflation, consumer sentiment, interest rates, or weather covariates; those macro covariates "
+                "should be added when adapting to 2–3+ years of internal retailer POS history."
+            ),
             "operational_scope": "Directional early-stage decision support only; human sourcing engineers and inventory planners retain final approval authority.",
         },
         "active_guardrails_and_evals": {
@@ -2467,13 +2474,15 @@ class ADKSupplyChainAgentRunner:
             """Return a structured time-series payload for interactive A2UI v1.0 graphing:
             - `series_type='store_forecast'`: 56-week store/network POS history + 8-week out-of-time ML forecast
               (Weeks 49-56), plus optional actual holdout values overlay when `include_actuals=True`.
-            - `series_type='census_macro'`: 100% real U.S. Census Bureau MRTS monthly apparel retail sales ($M).
+            - `series_type='census_macro'`: 100% real U.S. Census Bureau MRTS monthly apparel retail sales ($M),
+              supporting up to all 94 cached months (`2019-01` to `2026-10`; pass `months=94` or `0` for full history).
             """
             st_norm = (series_type or "store_forecast").strip().lower()
             if "census" in st_norm or "macro" in st_norm or "mrts" in st_norm:
-                payload = get_census_mrts_monthly_series(last_n_months=months)
+                req_months = 94 if months is None else min(int(months), 96)
+                payload = get_census_mrts_monthly_series(last_n_months=req_months)
                 summary = (
-                    f"Loaded {payload['months_count']} months of real U.S. Census Bureau MRTS apparel retail sales "
+                    f"Loaded {payload['months_count']} months ({payload.get('window', '')}) of real U.S. Census Bureau MRTS apparel retail sales "
                     f"(latest ${payload['latest_sales_musd']:,.1f}M, inventory-to-sales ratio {payload['latest_inv_to_sales_ratio']}x)."
                 )
             else:
@@ -2485,8 +2494,8 @@ class ADKSupplyChainAgentRunner:
                 )
                 summary = (
                     f"Generated 56-week demand history and 8-week ML forecast for {payload['title']} "
-                    f"(holdout WAPE {payload['holdout_wape_pct']}%, forecast {payload['total_forecast_units_8wk']:,.0f} units "
-                    f"vs. {payload['total_actual_units_8wk']:,.0f} actual holdout units)."
+                    f"(weekly aggregate WAPE {payload.get('weekly_aggregate_wape_pct')}%, store×size holdout WAPE {payload['holdout_wape_pct']}%, "
+                    f"forecast {payload['total_forecast_units_8wk']:,.0f} units vs. {payload['total_actual_units_8wk']:,.0f} actual holdout units)."
                 )
             t_args = {
                 "series_type": payload["series_type"],
@@ -2515,7 +2524,9 @@ class ADKSupplyChainAgentRunner:
                 "title": payload["title"],
                 "source": payload["source"],
                 "unit": payload["unit"],
+                "window": payload.get("window"),
                 "holdout_wape_pct": payload.get("holdout_wape_pct"),
+                "weekly_aggregate_wape_pct": payload.get("weekly_aggregate_wape_pct"),
                 "total_forecast_units_8wk": payload.get("total_forecast_units_8wk"),
                 "total_actual_units_8wk": payload.get("total_actual_units_8wk"),
                 "stockout_weeks_count": payload.get("stockout_weeks_count"),

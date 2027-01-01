@@ -136,7 +136,11 @@ def build_forecast_timeseries_a2ui(
                 {"label": "Latest Monthly Sales", "value": f"${float(ts_payload.get('latest_sales_musd') or 0.0):,.1f}M", "sub": "NAICS 448"},
                 {"label": "Inv / Sales Ratio", "value": f"{ts_payload.get('latest_inv_to_sales_ratio')}x", "sub": "Real federal"},
                 {"label": "Peak Month", "value": f"${float(ts_payload.get('peak_sales_musd') or 0.0):,.1f}M", "sub": "Holiday seasonal"},
-                {"label": "Months Shown", "value": str(len(points)), "sub": "U.S. Census MRTS"},
+                {
+                    "label": "Window",
+                    "value": f"{len(points)} mos",
+                    "sub": str(ts_payload.get("window") or (f"{points[0].get('date')} to {points[-1].get('date')}" if points else "U.S. Census MRTS")),
+                },
             ],
             "table": {
                 "headers": ["Month", "Actual Sales ($M)", "Inventories ($M)"],
@@ -176,6 +180,21 @@ def build_forecast_timeseries_a2ui(
         for fi in (ts_payload.get("feature_importance") or [])[:5]
     ]
     winner = str(ts_payload.get("model_winner") or "Demand ML Forecaster")
+    slice_wape = float(ts_payload.get("holdout_wape_pct") or 0.0)
+    weekly_wape_raw = ts_payload.get("weekly_aggregate_wape_pct")
+    single_cell = bool(ts_payload.get("store_id") and ts_payload.get("size"))
+    if weekly_wape_raw is not None and not single_cell:
+        wape_tile = {
+            "label": "Weekly Error (WAPE)",
+            "value": f"{float(weekly_wape_raw):.2f}%",
+            "sub": f"Store×Size: {slice_wape:.1f}%",
+        }
+    else:
+        wape_tile = {
+            "label": "Holdout WAPE",
+            "value": f"{slice_wape:.2f}%",
+            "sub": "Weeks 49–56 holdout",
+        }
     data_model = {
         "chart": {
             "mode": "store_forecast",
@@ -186,7 +205,7 @@ def build_forecast_timeseries_a2ui(
             "points": points,
         },
         "metrics": [
-            {"label": "Holdout WAPE", "value": f"{float(ts_payload.get('holdout_wape_pct') or 0.0):.2f}%", "sub": "Weeks 49–56"},
+            wape_tile,
             {"label": "8-Wk ML Forecast", "value": f"{float(ts_payload.get('total_forecast_units_8wk') or 0.0):,.0f}", "sub": "units predicted"},
             {"label": "8-Wk Actual Demand", "value": f"{float(ts_payload.get('total_actual_units_8wk') or 0.0):,.0f}", "sub": "holdout ground truth"},
             {"label": "Stockout Weeks", "value": str(int(ts_payload.get("stockout_weeks_count") or 0)), "sub": "history w/ censoring"},

@@ -211,11 +211,14 @@ def get_public_data_provenance_summary() -> Dict:
 
 def get_census_mrts_monthly_series(last_n_months: int = 24) -> Dict:
     """Return 100% real U.S. Census Bureau MRTS NAICS 448 monthly sales & inventory series."""
-    n = max(6, min(int(last_n_months or 24), 60))
     path = PUBLIC_DIR / "census_mrts_naics448.csv"
-    df = pd.read_csv(path)
-    df["observation_date"] = pd.to_datetime(df["observation_date"])
-    df = df.sort_values("observation_date").tail(n).reset_index(drop=True)
+    df_all = pd.read_csv(path)
+    df_all["observation_date"] = pd.to_datetime(df_all["observation_date"])
+    df_all = df_all.sort_values("observation_date").reset_index(drop=True)
+    total_avail = len(df_all)
+    req_n = int(last_n_months or 24)
+    n = total_avail if req_n <= 0 or req_n >= total_avail else max(6, req_n)
+    df = df_all.tail(n).reset_index(drop=True)
     cal = load_census_retail_calibration()
     points: List[Dict] = []
     for _, row in df.iterrows():
@@ -230,12 +233,15 @@ def get_census_mrts_monthly_series(last_n_months: int = 24) -> Dict:
                 "inventories_musd": round(inv, 1) if inv is not None else None,
             }
         )
+    window = f"{points[0]['date']} to {points[-1]['date']}" if points else ""
     return {
         "series_type": "census_macro",
         "title": "U.S. Census Bureau MRTS — Clothing & Accessories Retail Sales (NAICS 448)",
         "source": "100% Real Public Federal Data (U.S. Census Bureau / FRED MRTSSM448USN)",
         "unit": "$M USD",
         "months_count": len(points),
+        "total_available_months": total_avail,
+        "window": window,
         "points": points,
         "latest_sales_musd": points[-1]["actual_sales_musd"] if points else cal.latest_sales_musd,
         "latest_inv_to_sales_ratio": cal.latest_inv_to_sales_ratio,
