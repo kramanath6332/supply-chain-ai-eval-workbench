@@ -792,12 +792,36 @@
     const body = $("#bench-body");
     if (state.benchView === "evals") {
       const ae = b.agent_evals || {};
+      const evalRuns = b.eval_runs || [];
+      const pillars = ae.pillars ? Object.entries(ae.pillars) : [];
+      const pillarHtml = pillars.length
+        ? `<div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:12px;">${pillars
+            .map(
+              ([, ps]) => `
+              <div class="kpi-card">
+                <div class="kpi-label">${esc(ps.title)}</div>
+                <div class="kpi-val">${esc(ps.governed_passed)}/${esc(ps.total)} (${Number(ps.governed_pass_rate_pct || 0).toFixed(0)}%)</div>
+                <div class="kpi-sub">vs Unguarded ${esc(ps.unguarded_passed)}/${esc(ps.total)} (${Number(ps.unguarded_pass_rate_pct || 0).toFixed(0)}%)</div>
+              </div>`
+            )
+            .join("")}</div>`
+        : "";
+      const latestRun = evalRuns[0];
+      const runBannerHtml = latestRun
+        ? `<div class="panel-card" style="padding:10px 14px;margin-bottom:12px;font-size:12.5px;">
+             <strong>Latest SQLite Eval Run:</strong> <span class="mono">${esc(latestRun.run_id)}</span> ·
+             <span class="mono">${esc(latestRun.suite_version)}</span> ·
+             <span class="mono">${esc(latestRun.provider)}/${esc(latestRun.model_id)}</span> ·
+             <strong>${Number(latestRun.overall_pass_rate || 0).toFixed(1)}%</strong> (${esc(latestRun.created_utc)})
+             ${ae.a2ui_validated_surfaces != null ? ` · A2UI Surfaces: <strong>${esc(ae.a2ui_validated_surfaces)}</strong>` : ""}
+           </div>`
+        : "";
       const rows = (ae.cases || [])
         .map(
           (c) => `
           <tr>
             <td class="mono">${esc(c.id)}</td>
-            <td>${esc(c.category)}</td>
+            <td>${esc(c.pillar_title || c.pillar || c.category)}</td>
             <td><span class="pill ${c.unguarded.passed ? "ok" : "bad"}">${c.unguarded.passed ? "PASS" : "FAIL"}</span></td>
             <td><span class="pill ${c.governed.passed ? "ok" : "bad"}">${c.governed.passed ? "PASS" : "FAIL"}</span></td>
             <td class="mono">${esc(c.governed.status)}</td>
@@ -805,9 +829,14 @@
           </tr>`
         )
         .join("");
+      const metaLine = ae.pillars
+        ? `Live 4-Pillar HTTP A/B evaluation on <span class="mono">${esc(ae.llm_model)}</span> (${esc(ae.suite_version || "v2")}) · Pass lift: +${Number(ae.pass_rate_lift_pp || 0).toFixed(1)} pp · Wire hygiene: ${Number(ae.wire_hygiene_pass_rate_pct || 0).toFixed(0)}%`
+        : `Live A/B evaluation on <span class="mono">${esc(ae.llm_model)}</span> · Tool routing: ${esc(ae.autonomous_tool_routing_correct)}/${esc(ae.autonomous_tool_routing_total)} · Critic catches: ${esc(ae.live_llm_numerical_drifts_caught_by_validator)}`;
       body.innerHTML = `
-        <div class="muted">Live A/B evaluation on <span class="mono">${esc(ae.llm_model)}</span> · Tool routing: ${esc(ae.autonomous_tool_routing_correct)}/${esc(ae.autonomous_tool_routing_total)} · Critic catches: ${esc(ae.live_llm_numerical_drifts_caught_by_validator)}</div>
-        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Category</th><th>Unguarded</th><th>Governed</th><th>Status</th><th>Prompt</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="muted" style="margin-bottom:10px;">${metaLine}</div>
+        ${pillarHtml}
+        ${runBannerHtml}
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Pillar</th><th>Unguarded</th><th>Governed</th><th>Status</th><th>Prompt</th></tr></thead><tbody>${rows}</tbody></table></div>
       `;
     } else if (state.benchView === "costing") {
       const cf = b.costing.fit || {};

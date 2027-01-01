@@ -749,6 +749,7 @@ def api_benchmarks() -> Dict[str, Any]:
             "llm_model": ae.get("llm_model"),
         },
         "agent_evals": ae,
+        "eval_runs": _store.list_eval_runs(limit=10),
         "costing": {
             "fit": _orch.costing_engine.get_fit_diagnostics(),
             "leaderboard": _orch.costing_engine.get_model_leaderboard(),

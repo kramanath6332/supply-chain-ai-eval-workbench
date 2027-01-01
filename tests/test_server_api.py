@@ -169,3 +169,63 @@ def test_markdown_cleanup_and_frontend_renderer():
     assert r_js.status_code == 200
     assert "function renderMarkdown(" in r_js.text
     assert "function renderInlineMarkdown(" in r_js.text
+
+
+def test_weekly_aggregate_wape_and_full_census_history():
+    from data.public_data_loader import get_census_mrts_monthly_series
+    from src.a2ui import build_forecast_timeseries_a2ui
+    from src.allocation_engine import RetailAllocationEngine
+
+    eng = RetailAllocationEngine(seed=101)
+    ts = eng.get_demand_forecast_timeseries(network_name="northeast_apparel")
+    assert "weekly_aggregate_wape_pct" in ts
+    assert ts["weekly_aggregate_wape_pct"] < 5.0
+    assert ts["holdout_wape_pct"] > 10.0
+
+    msgs = build_forecast_timeseries_a2ui("surf-wape-test", ts, show_actuals_default=True)
+    metrics = msgs[1]["updateDataModel"]["value"]["metrics"]
+    assert metrics[0]["label"] == "Weekly Error (WAPE)"
+    assert "Store×Size:" in metrics[0]["sub"]
+
+    macro = get_census_mrts_monthly_series(last_n_months=94)
+    assert macro["months_count"] == 94
+    assert macro["total_available_months"] == 94
+    assert macro["points"][0]["date"] == "2019-01"
+    assert macro["window"].startswith("2019-01 to ")
+
+
+def test_eval_run_persistence_and_admin_benchmarks_endpoint(tmp_path: Path):
+    from src.storage import WorkbenchStore
+
+    tmp_store = WorkbenchStore(db_path=tmp_path / "eval_test.db", seed_vault=False)
+    try:
+        rid = tmp_store.record_eval_run(
+            suite_version="v2-4pillar-http",
+            model_id="gemini-3.5-flash-lite",
+            provider="gemini",
+            pillar_scores={"domestic_manufacturing_and_reshoring": {"total": 1, "governed_passed": 1}},
+            overall_pass_rate=100.0,
+            cases=[
+                {
+                    "case_id": "P1-01",
+                    "pillar": "domestic_manufacturing_and_reshoring",
+                    "persona": "SMB Founder",
+                    "passed": True,
+                    "metrics": {"status": "approved_for_human_review"},
+                }
+            ],
+        )
+        runs = tmp_store.list_eval_runs(limit=5)
+        assert len(runs) == 1
+        assert runs[0]["run_id"] == rid
+        assert runs[0]["overall_pass_rate"] == 100.0
+    finally:
+        tmp_store.close()
+
+    r_tok = client.post("/api/v1/auth/demo-token", json={"role": "admin", "user_id": "test-admin"})
+    assert r_tok.status_code == 200
+    tok = r_tok.json()["access_token"]
+    r_bm = client.get("/api/v1/admin/benchmarks", headers={"Authorization": f"Bearer {tok}"})
+    assert r_bm.status_code == 200
+    assert "eval_runs" in r_bm.json()
+    assert isinstance(r_bm.json()["eval_runs"], list)
